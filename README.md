@@ -1,0 +1,165 @@
+# jdraw
+
+An infinite canvas you share with your coding agents. You sketch, they build: sticky notes, flows, frames, and working prototypes, videos and live pages you can click, type and play in right on the canvas. Tag Claude Code, Codex or Pi on anything, and talk to them in a thread while they work.
+
+It doesn't depend on any one harness. Agents reach it three ways, all backed by the same tools:
+
+| Way in | Use it for |
+| --- | --- |
+| **MCP (stdio)** `bin/jdraw-mcp.mjs` | Claude Code, Codex, Pi, or anything that launches MCP servers. Starts the jdraw server for you if it isn't running. |
+| **MCP (HTTP)** `http://localhost:4747/mcp` | Harnesses that prefer a URL. Needs the server running. |
+| **CLI** `bin/jdraw.mjs` | Any agent with a shell, no MCP needed. |
+
+No dependencies: Node 20+ only, no build step.
+
+## Start
+
+```bash
+npm start            # http://localhost:4747
+```
+
+Or don't: the first agent that uses jdraw starts it. Boards live in `~/.jdraw` (set `JDRAW_DATA` to change that), one JSON file per board, so one jdraw serves all your projects. Switch or create boards from the picker at the top left, or with `?board=name`.
+
+Each board has a project folder that agents run in. It's set from the first agent that works on the board; change it with `bin/jdraw.mjs workdir /path/to/project --board name`.
+
+## Plug in your agents
+
+```bash
+npm run connect                  # registers "jdraw" with claude, codex and pi (whichever are installed)
+npm run connect -- claude        # just one
+npm run connect -- --dry-run     # print the commands instead
+npm run connect -- --remove      # undo
+```
+
+By hand (absolute paths):
+
+```bash
+claude mcp add -s user jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent claude
+codex mcp add jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent codex
+pi mcp add jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent pi
+```
+
+`--agent` is the name shown on the canvas next to that agent's work. Restart open agent sessions after connecting.
+
+## Agent sessions and threads
+
+Select something (or nothing, for the whole board) and press **@**, or click **@ Tag agent**, or an agent's chip at the top right. Pick Claude, Codex or Pi, say what you want. Writing `@codex make this darker` in a note does the same, with that note as the target.
+
+Each tag starts a **session**: `claude #1`, `claude #2`, `codex #1`… A harness can run several sessions at once (3 by default), each with its own conversation thread.
+
+- **Talk while it works.** Open a session (its pill on the canvas, the sessions panel, or the toast) and type. Your message reaches the agent on its next canvas tool call, attached to the result as `humanMessages`.
+- **It talks back.** Agents post progress and answers with `canvas_reply`, and can stop to ask you with `canvas_ask`. The session shows **needs you** until you answer.
+- **Keep going after it's done.** Replying to a finished session resumes the same harness session, with the full context of the conversation: Claude `--resume`, Codex `exec resume`, Pi `--session-id`. In the tag dialog, choose an existing session to continue it instead of starting a new one.
+- **See what they're touching.** While a session runs, its tagged elements glow in the agent's colour, and so does anything an agent edits.
+- **Stop or clear.** Stop a running session from its thread; delete finished ones.
+
+Background sessions are limited to the canvas: they can read files in the project folder but not change them or run shell commands.
+
+| Harness | Launched as |
+| --- | --- |
+| Claude Code | `claude -p … --session-id <id>` (then `--resume <id>`) `--mcp-config <jdraw> --strict-mcp-config --allowedTools mcp__jdraw__* Read Grep Glob` |
+| Codex | `codex exec` (then `codex exec resume <id>`) with jdraw added by `-c mcp_servers.jdraw…`, its tools pre-approved, `sandbox_mode="read-only"` |
+| Pi | `pi -p --session-id <id> --tools read,grep,find,ls,codemode,mcp__jdraw__*` (uses the server from `npm run connect`) |
+
+To change these, give sessions more access, or add another harness, create `jdraw.config.json` here:
+
+```json
+{
+  "maxParallel": 3,
+  "maxMinutes": 20,
+  "harnesses": {
+    "opencode": { "cmd": "opencode", "args": ["run", "{prompt}"] }
+  }
+}
+```
+
+Placeholders: `{prompt}` `{sessionId}` `{task}` `{agent}` `{bridge}` `{node}` `{mcpJson}` `{lastFile}` `{workdir}`. A harness with `resumeArgs` can be continued; any harness listed appears in the tag picker.
+
+Agents you run yourself (an open Claude Code or Codex session) can pick up sessions too: say *"check jdraw"* and they'll call `canvas_tasks`, claim one, and your messages reach them the same way.
+
+## Artifacts
+
+Agents (and you) can put anything a web page can be onto the canvas, and it stays live:
+
+| Type | What it is | Content |
+| --- | --- | --- |
+| `html` | A running web app or page | `html` (one page), `files` (`{"index.html": …, "app.js": …}`, relative links work) or `dir` (a folder on disk, e.g. a build output) |
+| `embed` | Any live URL: a localhost dev server, YouTube/Vimeo/Loom, a Figma embed | `url` |
+| `video` | Video with controls | `src` URL or `path` to a local mp4/webm/mov; `autoplay`, `loop`, `muted`, `poster` |
+| `audio` | Audio player | `src` or `path` (mp3/wav/ogg/m4a) |
+| `image` | Image | `src` or `path` |
+
+`html` artifacts are served from their own origin (`http://localhost:4748/a/<board>/<id>/`), so everything works: scripts, ES modules, CDN libraries, canvas/WebGL, audio, forms, `localStorage`, `fetch` of their own files, fullscreen. Because that origin is separate from the canvas, an artifact can't read or change the board.
+
+- **Use them in place.** Click, type and scroll inside an artifact. Pinch or ⌘-scroll over one still zooms the canvas. While you drag, pan (Space), use another tool or zoom out below 30%, artifacts stop taking the mouse.
+- **Header bar.** Drag the title to move an artifact, double-click to rename. ⟳ reloads, ↗ opens it in a tab, ⛶ goes fullscreen.
+- **Errors come back to the agent.** Uncaught errors and `console.error`/`warn` show as a red count on the header, and in `canvas_read` under `console`, so agents can fix what they built.
+- **Add your own.** Paste a URL (becomes an embed; YouTube/Vimeo/Loom links are converted), paste HTML (becomes an artifact), or paste/drop images, video and audio.
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `canvas_read` | All elements, artifact console output, the human's selection and viewport, the board version. |
+| `canvas_add` / `canvas_update` / `canvas_delete` | Change elements. Omit x/y to auto-place; `parent: frameId` makes x/y relative to a frame. |
+| `canvas_changes` | Changes since a version, with who made each one (`you` = the human). |
+| `canvas_selection` | What the human has selected right now. "Make *this* bigger" works. |
+| `canvas_focus` | Pan the human's view to elements and flash them. |
+| `canvas_tasks` | Your open sessions and their threads. |
+| `canvas_task_update` | Claim a session (`running`), or finish it (`done` / `failed`) with a result. |
+| `canvas_reply` | Write to the human in your thread. |
+| `canvas_ask` | Ask the human and wait for the answer. |
+| `canvas_thread` | Read a session's whole conversation. |
+| `canvas_tag` | Start a session for another agent. |
+| `canvas_boards` | List boards. |
+
+### CLI
+
+```bash
+export JDRAW_AGENT=codex                       # who you are on the canvas
+bin/jdraw.mjs read                             # everything + what the human selected
+bin/jdraw.mjs add '{"type":"note","text":"Idea","color":"pink"}'
+bin/jdraw.mjs update '{"id":"abc123","text":"Better idea"}'
+bin/jdraw.mjs focus abc123
+bin/jdraw.mjs tasks                            # sessions waiting for you
+bin/jdraw.mjs reply t-1a2b3c "On it"
+bin/jdraw.mjs say t-1a2b3c "Use blue instead"  # as the human
+bin/jdraw.mjs tag pi "Mock up this screen" f1
+bin/jdraw.mjs help
+```
+
+## Using the canvas
+
+| | |
+| --- | --- |
+| Pan | Scroll, Space+drag, or H |
+| Zoom | ⌘/Ctrl+scroll or pinch, ⌘+ / ⌘−, ⇧1 fit all |
+| Tag an agent | @ (or `@claude …` in a note) |
+| Tools | V select · N note · T text · R rect · O ellipse · A arrow · P pen · F frame |
+| Edit | Double-click (an artifact's title to rename it) |
+| Arrange | Drag, Shift+click, marquee, arrow keys, `[` `]` back/front, ⌘D duplicate, ⌥-drag copy |
+| Media & links | Paste or drop images, video, audio; paste a URL or HTML |
+| Undo | ⌘Z / ⇧⌘Z |
+
+Moving a frame moves everything inside it. Drag on a frame's empty body to marquee-select inside it; drag its title to move it. **Copy ref** in the selection bar copies a line like `look at: f1 (frame "Dock v1")` to paste into any agent.
+
+## Layout
+
+```
+server.mjs          HTTP server: UI, REST, SSE live updates, MCP endpoint
+lib/store.mjs       boards, op log, sessions and threads, persistence
+lib/tools.mjs       the agent tools (shared by MCP, REST and CLI)
+lib/dispatch.mjs    launches and resumes harness sessions
+lib/artifacts.mjs   serves html artifacts on their own origin (port + 1)
+lib/assets.mjs      image, video and audio storage
+lib/paths.mjs       where data lives (~/.jdraw)
+lib/client.mjs      finds or starts the server for the CLI and bridge
+bin/jdraw.mjs       CLI
+bin/jdraw-mcp.mjs   stdio MCP bridge
+bin/connect.mjs     registers jdraw with Claude Code, Codex and Pi
+public/             the canvas UI (vanilla JS); icons/ has the harness logos
+```
+
+Env: `JDRAW_PORT` (default 4747), `JDRAW_ARTIFACT_PORT` (default port + 1), `JDRAW_DATA` (default `~/.jdraw`), `JDRAW_BOARD` (default board), `JDRAW_WORKDIR` (fallback project folder), `JDRAW_URL` / `JDRAW_AGENT` / `JDRAW_TASK` (CLI and bridge). Both servers listen only on 127.0.0.1, and the canvas API refuses writes from other web origins.
+
+The Claude and Codex marks in `public/icons` are their makers' trademarks, used to label those harnesses; Pi's logo is from pi.dev.

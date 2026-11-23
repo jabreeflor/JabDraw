@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>jdraw</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="stage">
+    <div id="world">
+      <div id="layer"></div>
+      <svg id="lines" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="context-stroke" />
+          </marker>
+        </defs>
+      </svg>
+      <div id="overlay"></div>
+    </div>
+    <div id="marquee" hidden></div>
+  </div>
+
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">◆</span>
+      <span>jdraw</span>
+      <select id="boardPicker" title="Board"></select>
+      <span id="conn" class="conn" title="Connection">●</span>
+    </div>
+    <div id="agents" class="agents"></div>
+  </header>
+
+  <aside id="feed" class="feed" hidden>
+    <div id="feedMain">
+      <div class="feed-head">Sessions &amp; activity <button id="feedClose" title="Close">×</button></div>
+      <h4>Agent sessions</h4>
+      <ol id="taskList" class="tasks"></ol>
+      <h4>Activity</h4>
+      <ol id="feedList"></ol>
+    </div>
+    <section id="thread" class="thread" hidden>
+      <div class="thread-head">
+        <button id="threadBack" title="All sessions">←</button>
+        <span id="threadWho"></span>
+        <span class="grow"></span>
+        <button id="threadFocus" title="Show what it's working on">Show</button>
+        <button id="threadLog" title="Raw run log">Log</button>
+        <button id="threadStop" class="danger" title="Stop this run">Stop</button>
+        <button id="threadDelete" class="danger" title="Delete this session and its thread">Delete</button>
+        <button id="threadClose" title="Close">×</button>
+      </div>
+      <div id="threadTitle" class="thread-title"></div>
+      <ol id="threadMsgs" class="msgs"></ol>
+      <form id="threadForm" class="composer">
+        <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
+        <button class="primary" title="Send (Enter)">Send</button>
+      </form>
+    </section>
+  </aside>
+
+  <div id="ctxbar" class="ctxbar" hidden>
+    <div id="swatches" class="swatches"></div>
+    <span class="sep"></span>
+    <button data-act="front" title="Bring to front (])">Front</button>
+    <button data-act="back" title="Send to back ([)">Back</button>
+    <button data-act="tag" class="tagbtn" title="Tag an agent to work on this (@)">@ Tag agent</button>
+    <button data-act="dup" title="Duplicate (⌘D)">Duplicate</button>
+    <button data-act="ask" title="Copy a reference to paste into your agent">Copy ref</button>
+    <button data-act="del" class="danger" title="Delete (⌫)">Delete</button>
+  </div>
+
+  <nav id="toolbar" class="toolbar">
+    <button data-tool="select" title="Select (V)">
+      <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg></button>
+    <button data-tool="hand" title="Hand (H, or hold Space)">
+      <svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 013 0V11m0-1V4a1.5 1.5 0 013 0v6m0-.5V6a1.5 1.5 0 013 0v8a6 6 0 01-6 6h-1a6 6 0 01-5-2.7L5.5 14a1.5 1.5 0 012.5-1.7"/></svg></button>
+    <span class="sep"></span>
+    <button data-tool="note" title="Sticky note (N)">
+      <svg viewBox="0 0 24 24"><path d="M4 4h16v10l-6 6H4z M14 20v-6h6"/></svg></button>
+    <button data-tool="text" title="Text (T)">
+      <svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14"/></svg></button>
+    <button data-tool="rect" title="Rectangle (R)">
+      <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/></svg></button>
+    <button data-tool="ellipse" title="Ellipse (O)">
+      <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="7"/></svg></button>
+    <button data-tool="arrow" title="Arrow (A)">
+      <svg viewBox="0 0 24 24"><path d="M5 19L19 5M10 5h9v9"/></svg></button>
+    <button data-tool="pen" title="Pen (P)">
+      <svg viewBox="0 0 24 24"><path d="M4 20c4-1 6-6 9-9l3-3 2 2-3 3c-3 3-8 5-11 7z"/></svg></button>
+    <button data-tool="frame" title="Frame / screen (F)">
+      <svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg></button>
+    <span class="sep"></span>
+    <button id="tagBtn" title="Tag an agent (@)">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.5 6.9"/></svg></button>
+    <button id="feedBtn" title="Tasks & activity">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span id="taskCount" class="count" hidden></span></button>
+    <button id="helpBtn" title="Connect an agent">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/></svg></button>
+  </nav>
+
+  <div id="zoomCtl" class="zoomctl">
+    <button id="zoomOut" title="Zoom out (⌘−)">−</button>
+    <button id="zoomLabel" title="Zoom to fit (⇧1)">100%</button>
+    <button id="zoomIn" title="Zoom in (⌘+)">+</button>
+  </div>
+
+  <dialog id="help">
+    <h2>Connect an agent</h2><p>Quickest: run <code>npm run connect</code> in the jdraw folder.</p>
+    <p>Start the server once (<code>npm start</code> in the jdraw folder, or let an agent start it), then point any harness at the same MCP endpoint:</p>
+    <pre id="helpCmds"></pre>
+    <p>No MCP? Any agent with a shell can use the CLI: <code>bin/jdraw.mjs read</code></p>
+    <h3>Shortcuts</h3>
+    <p class="keys">@ tag an agent (or write @claude / @codex / @pi in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · P pen · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · paste images</p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+
+  <dialog id="tagDialog" class="tagdlg">
+    <form id="tagForm" method="dialog">
+      <h3>Tag an agent</h3>
+      <p id="tagTargets" class="muted"></p>
+      <div id="tagAgents" class="tagagents"></div>
+      <div class="tagsession"><label for="tagSession" class="muted">Session</label><select id="tagSession"></select></div>
+      <textarea id="tagPrompt" rows="4" placeholder="What should it do? e.g. Turn these notes into a flow, or mock this screen up in HTML"></textarea>
+      <label class="muted"><input type="checkbox" id="tagRun" checked> Start it now in the background (canvas-only access)</label>
+      <div class="row"><button value="cancel" formnovalidate>Cancel</button><button id="tagSend" value="send" class="primary">Send <kbd>⌘↵</kbd></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="logDialog"><h3 id="logTitle"></h3><pre id="logBody"></pre><form method="dialog"><button>Close</button></form></dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

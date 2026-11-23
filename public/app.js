@@ -1,0 +1,1240 @@
+// jdraw client: an infinite, DOM-rendered canvas synced with the server.
+// Every local change is an op batch (add/update/delete) sent to /api/ops; the
+// server broadcasts everyone's ops (yours in other tabs, and agents') over SSE.
+
+const $ = (s) => document.querySelector(s);
+const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('#lines'), overlay = $('#overlay');
+
+const params = new URLSearchParams(location.search);
+let BOARD = params.get('board') || '';
+const CLIENT_ID = Math.random().toString(36).slice(2);
+
+const FILL = { yellow: '#ffe58f', orange: '#ffc89a', pink: '#ffb8d2', red: '#ff9b9b', purple: '#d5c4ff', blue: '#b5d3ff', teal: '#a6e6e0', green: '#bdebb0', gray: '#e3e1dc', white: '#ffffff', black: '#1d1c1a' };
+const INK = { yellow: '#c28a00', orange: '#ea7a1f', pink: '#e0457b', red: '#d93b3b', purple: '#7c4ddb', blue: '#2f6beb', teal: '#13a39a', green: '#2e9d4c', gray: '#8a867e', white: '#ffffff', black: '#1d1c1a' };
+const SWATCHES = ['yellow', 'orange', 'pink', 'purple', 'blue', 'teal', 'green', 'gray', 'white', 'black'];
+const fill = (c, d) => FILL[c] || c || d;
+const ink = (c, d = 'var(--ink)') => INK[c] || c || d;
+const AGENT_COLORS = { you: '#3b6cf6', claude: '#d97757', codex: '#10a37f', pi: '#4d9abf' };
+const ICONS = new Set(['claude', 'codex', 'pi']);
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Round avatar with the harness's real logo, or a coloured initial for anything else.
+function avatar(name, cls = '') {
+  name = String(name || 'agent');
+  if (ICONS.has(name)) return `<i class="av av-${name} ${cls}"><img src="/icons/${name}.svg" alt=""></i>`;
+  return `<i class="av ${cls}" style="background:${agentColor(name)}">${esc(name[0].toUpperCase())}</i>`;
+}
+function agentColor(name) {
+  if (AGENT_COLORS[name]) return AGENT_COLORS[name];
+  let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${h} 60% 48%)`;
+}
+
+const S = {
+  elements: new Map(),
+  selection: new Set(),
+  version: 0,
+  cam: { x: 0, y: 0, z: 1 },
+  tool: 'select',
+  drag: null,
+  space: false,
+  editing: null,
+  artifactPort: 4748,
+  touched: new Map(), // element id -> { agent, until }: what agents just changed
+  artifactErrors: new Map(), // element id -> [messages] reported by the running artifact
+  undo: [], redo: [],
+  agents: [],
+  feed: [],
+  tasks: new Map(),
+  launchers: ['claude', 'codex', 'pi'],
+};
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const maxZ = () => Math.max(0, ...[...S.elements.values()].map((e) => e.z || 0));
+const minZ = () => Math.min(0, ...[...S.elements.values()].map((e) => e.z || 0));
+
+// ---------------------------------------------------------------------------- camera
+function toWorld(sx, sy) { return { x: (sx - S.cam.x) / S.cam.z, y: (sy - S.cam.y) / S.cam.z }; }
+let camSaveTimer;
+function applyCam() {
+  const { x, y, z } = S.cam;
+  world.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  const g = 24 * z;
+  stage.style.backgroundSize = `${g}px ${g}px`;
+  stage.style.backgroundPosition = `${x}px ${y}px`;
+  document.documentElement.style.setProperty('--z', z);
+  $('#zoomLabel').textContent = `${Math.round(z * 100)}%`;
+  stage.classList.toggle('passive', !!S.drag || S.space || S.tool !== 'select' || z < 0.3);
+  clearTimeout(camSaveTimer);
+  camSaveTimer = setTimeout(() => { localStorage.setItem(`cam:${BOARD}`, JSON.stringify(S.cam)); sendPresence(); }, 250);
+}
+function zoomAt(sx, sy, factor) {
+  const z = Math.min(8, Math.max(0.05, S.cam.z * factor));
+  const w = toWorld(sx, sy);
+  S.cam.z = z; S.cam.x = sx - w.x * z; S.cam.y = sy - w.y * z;
+  applyCam();
+}
+function fitTo(rect, maxZoom = 1, animate = true) {
+  if (!rect) { S.cam = { x: innerWidth / 2, y: innerHeight / 2, z: 1 }; return applyCam(); }
+  const vw = innerWidth || 1280, vh = (innerHeight || 800) - 80, pad = Math.min(120, vw / 8);
+  const z = Math.max(0.05, Math.min(maxZoom, (vw - pad * 2) / Math.max(rect.w, 1), (vh - pad * 2) / Math.max(rect.h, 1)));
+  const target = { z, x: vw / 2 - (rect.x + rect.w / 2) * z, y: 40 + vh / 2 - (rect.y + rect.h / 2) * z };
+  if (!animate) { S.cam = target; return applyCam(); }
+  const from = { ...S.cam }, t0 = performance.now();
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / 380), e = 1 - Math.pow(1 - k, 3);
+    S.cam = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, z: from.z + (target.z - from.z) * e };
+    applyCam();
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// ---------------------------------------------------------------------------- geometry
+function center(el) { return { x: el.x + el.w / 2, y: el.y + el.h / 2 }; }
+function endPoint(end) {
+  if (!end) return null;
+  if (end.id) { const t = S.elements.get(end.id); return t ? center(t) : null; }
+  return { x: end.x, y: end.y };
+}
+// Point where the segment from the element's center toward p leaves its box.
+function clipToBox(el, p) {
+  const c = center(el), dx = p.x - c.x, dy = p.y - c.y;
+  if (!dx && !dy) return c;
+  const pad = 6;
+  if (el.type === 'ellipse') {
+    const a = el.w / 2 + pad, b = el.h / 2 + pad, t = 1 / Math.sqrt((dx * dx) / (a * a) + (dy * dy) / (b * b));
+    return { x: c.x + dx * t, y: c.y + dy * t };
+  }
+  const t = Math.min((el.w / 2 + pad) / Math.abs(dx || 1e-9), (el.h / 2 + pad) / Math.abs(dy || 1e-9));
+  return { x: c.x + dx * t, y: c.y + dy * t };
+}
+function arrowPoints(el) {
+  let a = endPoint(el.from), b = endPoint(el.to);
+  if (!a || !b) return null;
+  const fa = el.from?.id && S.elements.get(el.from.id), fb = el.to?.id && S.elements.get(el.to.id);
+  const a2 = fa ? clipToBox(fa, b) : a, b2 = fb ? clipToBox(fb, a) : b;
+  return [a2, b2];
+}
+function rectOf(el) {
+  if (el.type === 'draw') {
+    const xs = el.points.map((p) => p[0]), ys = el.points.map((p) => p[1]);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
+  if (el.type === 'arrow') {
+    const pts = arrowPoints(el); if (!pts) return null;
+    const [a, b] = pts;
+    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+  }
+  return { x: el.x, y: el.y, w: el.w, h: el.h };
+}
+function boundsOf(els) {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const el of els) {
+    const r = rectOf(el); if (!r) continue;
+    x1 = Math.min(x1, r.x); y1 = Math.min(y1, r.y); x2 = Math.max(x2, r.x + r.w); y2 = Math.max(y2, r.y + r.h);
+  }
+  return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+const intersects = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const contains = (a, b) => b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h;
+
+// ---------------------------------------------------------------------------- rendering
+const nodes = new Map();
+const ARTIFACT_TYPES = new Set(['html', 'embed', 'video', 'audio']);
+// Artifacts get everything a normal web page can do, on their own origin (see lib/artifacts.mjs).
+const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation';
+const ALLOW = 'autoplay; fullscreen; clipboard-read; clipboard-write; camera; microphone; display-capture; midi; gamepad; xr-spatial-tracking; accelerometer; gyroscope; web-share';
+const artifactOrigin = () => `${location.protocol}//${location.hostname}:${S.artifactPort}`;
+function hashStr(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+function artifactSrc(el, fresh) {
+  if (el.type === 'embed') return el.url || 'about:blank';
+  const base = `${artifactOrigin()}/a/${encodeURIComponent(BOARD)}/${encodeURIComponent(el.id)}/`;
+  return fresh ? base : `${base}?v=${hashStr(JSON.stringify([el.html, el.files, el.dir]))}`;
+}
+function renderErrors(n, id) {
+  const box = n?.querySelector('.errs'); if (!box) return;
+  const errs = S.artifactErrors.get(id) || [];
+  box.hidden = !errs.length;
+  box.textContent = `${errs.length} error${errs.length === 1 ? '' : 's'}`;
+  box.title = errs.slice(-8).join('\n');
+}
+
+function renderEl(el) {
+  if (el.type === 'arrow' || el.type === 'draw') return; // drawn in SVG
+  let n = nodes.get(el.id);
+  if (!n) {
+    n = document.createElement('div');
+    n.dataset.id = el.id;
+    n.innerHTML = '<div class="content"></div><span class="badge"></span>';
+    if (ARTIFACT_TYPES.has(el.type)) {
+      const web = el.type === 'html' || el.type === 'embed';
+      n.insertAdjacentHTML('afterbegin', `<div class="chrome"><div class="label"></div><span class="errs" hidden></span><span class="acts">${web ? '<button data-ax="reload" title="Reload">⟳</button>' : ''}<button data-ax="open" title="Open in a new tab">↗</button><button data-ax="full" title="Fullscreen">⛶</button></span></div>`);
+      n.querySelector('.content').innerHTML = web
+        ? `<iframe sandbox="${SANDBOX}" allow="${ALLOW}" allowfullscreen></iframe>`
+        : el.type === 'video' ? '<video playsinline preload="metadata"></video>' : '<audio preload="metadata"></audio>';
+    } else if (['frame', 'image'].includes(el.type)) n.insertAdjacentHTML('afterbegin', '<div class="label"></div>');
+    if (el.type === 'image') n.querySelector('.content').innerHTML = '<img alt="">';
+    layer.appendChild(n);
+    nodes.set(el.id, n);
+  }
+  n.className = `el el-${el.type}${ARTIFACT_TYPES.has(el.type) ? ' artifact' : ''}${S.editing === el.id ? ' editing' : ''}`;
+  const st = n.style;
+  st.left = `${el.x}px`; st.top = `${el.y}px`; st.width = `${el.w}px`;
+  st.height = el.type === 'text' ? 'auto' : `${el.h}px`;
+  st.zIndex = String(Math.round((el.z || 0) + 500000));
+
+  const content = n.querySelector('.content');
+  if (el.type === 'note') st.background = fill(el.color, FILL.yellow);
+  if (el.type === 'rect' || el.type === 'ellipse') { st.background = fill(el.color, '#fff'); st.setProperty('--stroke', ink(el.stroke, '#1d1c1a')); }
+  if (el.type === 'frame') st.background = fill(el.color, '#fff');
+  if (el.type === 'text') { content.style.color = ink(el.color); content.style.fontSize = `${el.fontSize || 20}px`; }
+  if (el.type === 'note' || el.type === 'rect' || el.type === 'ellipse') { if (el.fontSize) content.style.fontSize = `${el.fontSize}px`; }
+
+  const label = n.querySelector('.label');
+  if (S.editing !== el.id) {
+    if (label) label.textContent = el.text || { frame: 'Frame', html: 'Artifact', embed: el.url || 'Embed', video: 'Video', audio: 'Audio' }[el.type] || '';
+    else if (!ARTIFACT_TYPES.has(el.type)) content.textContent = el.text || '';
+  }
+  if (el.type === 'html' || el.type === 'embed') {
+    const f = n.querySelector('iframe'), src = artifactSrc(el);
+    // Only reload when the artifact's content changes, so moving it keeps its state.
+    if (f._src !== src) { f._src = src; f.src = src; S.artifactErrors.delete(el.id); renderErrors(n, el.id); }
+  }
+  if (el.type === 'video' || el.type === 'audio') {
+    const m = content.firstElementChild;
+    if (m.getAttribute('src') !== el.src) m.setAttribute('src', el.src || '');
+    m.controls = el.controls !== false;
+    m.loop = !!el.loop; m.muted = !!el.muted; m.autoplay = !!el.autoplay;
+    if (el.poster) m.poster = el.poster;
+  }
+  if (el.type === 'image') {
+    const img = n.querySelector('img');
+    if (img.getAttribute('src') !== el.src) img.setAttribute('src', el.src || '');
+  }
+  const who = el.editedBy && el.editedBy !== 'you' ? el.editedBy : el.author;
+  const badge = n.querySelector('.badge');
+  const showBadge = who && who !== 'you';
+  if (badge._who !== who) { badge._who = who; badge.innerHTML = showBadge ? `${avatar(who)}${esc(who)}` : ''; }
+  badge.style.display = showBadge ? '' : 'none';
+  badge.style.background = agentColor(who);
+  renderTaskPill(n, el);
+
+  if (el.type === 'text') { const h = n.offsetHeight; if (h) el.h = h; }
+}
+
+function svg(tag, attrs) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+function renderLines() {
+  for (const g of [...lines.querySelectorAll('g[data-id]')]) g.remove();
+  const items = [...S.elements.values()].filter((e) => e.type === 'arrow' || e.type === 'draw').sort((a, b) => (a.z || 0) - (b.z || 0));
+  for (const el of items) {
+    const g = svg('g', { 'data-id': el.id, class: S.selection.has(el.id) ? 'sel' : '' });
+    let d;
+    if (el.type === 'draw') {
+      d = el.points.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ');
+    } else {
+      const pts = arrowPoints(el); if (!pts) continue;
+      d = `M${pts[0].x},${pts[0].y} L${pts[1].x},${pts[1].y}`;
+    }
+    const color = ink(el.color);
+    g.append(svg('path', { d, class: 'hit' }));
+    const vis = svg('path', { d, class: 'vis', stroke: color, 'stroke-width': el.strokeWidth || (el.type === 'draw' ? 3 : 2) });
+    if (el.type === 'arrow') vis.setAttribute('marker-end', 'url(#head)');
+    if (el.dashed) vis.setAttribute('stroke-dasharray', '6 6');
+    g.append(vis);
+    if (el.type === 'arrow' && el.text) {
+      const [a, b] = arrowPoints(el);
+      const t = svg('text', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, 'text-anchor': 'middle' });
+      t.textContent = el.text;
+      g.append(t);
+    }
+    lines.append(g);
+  }
+}
+
+function renderSelection() {
+  overlay.innerHTML = '';
+  const sel = [...S.selection].map((id) => S.elements.get(id)).filter(Boolean);
+  for (const el of sel) {
+    if (el.type === 'arrow') continue;
+    const r = rectOf(el); if (!r) continue;
+    const box = document.createElement('div');
+    box.className = 'selbox';
+    Object.assign(box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+    overlay.append(box);
+    if (sel.length === 1 && el.type !== 'draw' && !S.drag) {
+      for (const h of ['nw', 'ne', 'sw', 'se']) {
+        const d = document.createElement('div');
+        d.className = `handle ${h}`; d.dataset.handle = h;
+        d.style.left = h.includes('w') ? '0' : '100%';
+        d.style.top = h.includes('n') ? '0' : '100%';
+        box.append(d);
+      }
+    }
+  }
+  const bar = $('#ctxbar');
+  bar.hidden = !sel.length || !!S.drag || !!S.editing;
+}
+
+function renderAll() {
+  for (const [id, n] of nodes) if (!S.elements.has(id)) { n.remove(); nodes.delete(id); }
+  for (const el of S.elements.values()) renderEl(el);
+  renderLines();
+  refreshWorking();
+  for (const id of [...S.selection]) if (!S.elements.has(id)) S.selection.delete(id);
+  renderSelection();
+}
+let rafPending = false;
+function scheduleRender() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => { rafPending = false; renderAll(); });
+}
+
+function flash(ids, author) {
+  for (const id of ids) {
+    const n = nodes.get(id); if (!n) continue;
+    n.style.setProperty('--flash', agentColor(author));
+    n.classList.remove('flash'); void n.offsetWidth; n.classList.add('flash');
+  }
+}
+
+// ---------------------------------------------------------------------------- ops & sync
+function applyOps(ops) {
+  for (const op of ops) {
+    if (op.op === 'add') S.elements.set(op.element.id, clone(op.element));
+    else if (op.op === 'update') {
+      const el = S.elements.get(op.id); if (!el) continue;
+      Object.assign(el, clone(op.patch));
+      for (const [k, v] of Object.entries(el)) if (v === null) delete el[k];
+    } else if (op.op === 'delete') S.elements.delete(op.id);
+  }
+}
+
+let sendChain = Promise.resolve();
+function send(ops) {
+  if (!ops.length) return;
+  sendChain = sendChain.then(() => fetch(`/api/ops?board=${BOARD}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: CLIENT_ID, ops }),
+  }).then((r) => r.json()).then((r) => { if (r.version) S.version = r.version; if (r.error) toast(r.error); })
+    .catch(() => toast('Could not save. Is the server running?')));
+}
+
+function commit(redo, undo) {
+  if (!redo.length) return;
+  applyOps(redo);
+  send(redo);
+  S.undo.push({ redo, undo });
+  if (S.undo.length > 200) S.undo.shift();
+  S.redo = [];
+  scheduleRender();
+}
+function undoRedo(isRedo) {
+  const entry = (isRedo ? S.redo : S.undo).pop();
+  if (!entry) return;
+  const ops = isRedo ? entry.redo : entry.undo;
+  // Skip ops that no longer apply (e.g. an agent deleted the element meanwhile).
+  const valid = ops.filter((o) => (o.op === 'add' ? !S.elements.has(o.element.id) : S.elements.has(o.id)));
+  applyOps(valid); send(valid);
+  (isRedo ? S.undo : S.redo).push(entry);
+  scheduleRender();
+}
+
+function snapshot(ids) { return new Map(ids.map((id) => [id, clone(S.elements.get(id))]).filter(([, v]) => v)); }
+// Turns "element was snap, is now current" into update ops + inverse ops.
+function commitDiffs(snaps) {
+  const redo = [], undo = [];
+  for (const [id, before] of snaps) {
+    const now = S.elements.get(id); if (!now) continue;
+    const patch = {}, inv = {};
+    for (const k of new Set([...Object.keys(before), ...Object.keys(now)])) {
+      if (k === 'h' && now.type === 'text') continue;
+      if (JSON.stringify(before[k]) !== JSON.stringify(now[k])) { patch[k] = now[k] ?? null; inv[k] = before[k] ?? null; }
+    }
+    if (Object.keys(patch).length) { redo.push({ op: 'update', id, patch }); undo.unshift({ op: 'update', id, patch: inv }); }
+  }
+  if (!redo.length) return;
+  send(redo);
+  S.undo.push({ redo, undo }); S.redo = [];
+  scheduleRender();
+}
+function addElements(els, select = true) {
+  const redo = els.map((el) => ({ op: 'add', element: el }));
+  const undo = els.map((el) => ({ op: 'delete', id: el.id })).reverse();
+  commit(redo, undo);
+  if (select) { S.selection = new Set(els.map((e) => e.id)); scheduleRender(); sendPresence(); }
+}
+function deleteElements(ids) {
+  const set = new Set(ids);
+  for (const el of S.elements.values()) if (el.type === 'arrow' && (set.has(el.from?.id) || set.has(el.to?.id))) set.add(el.id);
+  const els = [...set].map((id) => S.elements.get(id)).filter(Boolean);
+  commit(els.map((el) => ({ op: 'delete', id: el.id })), els.map((el) => ({ op: 'add', element: clone(el) })));
+  S.selection.clear(); sendPresence();
+}
+function updateElements(ids, fn) {
+  const snaps = snapshot(ids);
+  for (const id of ids) { const el = S.elements.get(id); if (el) fn(el); }
+  scheduleRender();
+  commitDiffs(snaps);
+}
+function newEl(type, props) {
+  return { id: uid(), type, author: 'you', createdAt: Date.now(), updatedAt: Date.now(), z: type === 'frame' ? minZ() - 1 : maxZ() + 1, ...props };
+}
+
+let presenceTimer;
+function sendPresence() {
+  clearTimeout(presenceTimer);
+  presenceTimer = setTimeout(() => {
+    const a = toWorld(0, 0), b = toWorld(innerWidth, innerHeight);
+    fetch(`/api/presence?board=${BOARD}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ selection: [...S.selection], viewport: { x: Math.round(a.x), y: Math.round(a.y), w: Math.round(b.x - a.x), h: Math.round(b.y - a.y), zoom: +S.cam.z.toFixed(2) } }),
+    }).catch(() => {});
+  }, 200);
+}
+
+async function loadState() {
+  const r = await fetch(`/api/state?board=${BOARD}`).then((x) => x.json());
+  S.elements = new Map(r.elements.map((e) => [e.id, e]));
+  S.version = r.version;
+  S.agents = r.agents || [];
+  if (r.artifactPort) S.artifactPort = r.artifactPort;
+  S.tasks = new Map((r.tasks || []).map((t) => [t.id, t]));
+  if (r.launchers) S.launchers = r.launchers;
+  renderAgents();
+  renderTasks();
+  renderBoards(r.boards);
+  renderAll();
+}
+
+function connect() {
+  const es = new EventSource(`/api/events?board=${BOARD}`);
+  es.onopen = () => $('#conn').classList.add('ok');
+  es.onerror = () => $('#conn').classList.remove('ok');
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === 'hello') { if (ev.version !== S.version) loadState(); }
+    else if (ev.type === 'ops') {
+      S.version = Math.max(S.version, ev.version);
+      if (ev.clientId === CLIENT_ID) return;
+      applyOps(ev.ops);
+      renderAll();
+      if (ev.author !== 'you') {
+        for (const o of ev.ops) if (o.op !== 'delete') S.touched.set(o.id, { agent: ev.author, until: Date.now() + 8000 });
+        refreshWorking();
+        flash(ev.ops.filter((o) => o.op !== 'delete').map((o) => o.id), ev.author);
+        logFeed(ev.author, ev.ops);
+      }
+    } else if (ev.type === 'focus') {
+      const els = ev.ids.map((id) => S.elements.get(id)).filter(Boolean);
+      if (els.length) { fitTo(boundsOf(els), 1.25); setTimeout(() => flash(ev.ids, ev.author), 400); toast(`${ev.author} wants you to look at this`); }
+    } else if (ev.type === 'agents') { S.agents = ev.agents; renderAgents(); }
+    else if (ev.type === 'task') onTask(ev.task, ev.created);
+    else if (ev.type === 'task-deleted') { S.tasks.delete(ev.id); if (S.thread === ev.id) showTaskPanel(); renderTasks(); renderAgents(); refreshWorking(); for (const [id, n] of nodes) { const el = S.elements.get(id); if (el) renderTaskPill(n, el); } }
+  };
+}
+
+// ---------------------------------------------------------------------------- chrome
+function renderAgents() {
+  const box = $('#agents');
+  box.innerHTML = '';
+  for (const a of S.agents.sort((p, q) => q.seen - p.seen)) {
+    const active = Date.now() - a.seen < 15000;
+    const d = document.createElement('span');
+    d.className = `agent${active ? ' active' : ''}`;
+    d.title = `${a.name} · last active ${new Date(a.seen).toLocaleTimeString()}`;
+    const sessions = [...S.tasks.values()].filter((t) => t.agent === a.name && ACTIVE.includes(t.status));
+    const waiting = sessions.some((t) => t.status === 'waiting');
+    d.className += sessions.length ? ' busy' : '';
+    d.innerHTML = `${avatar(a.name)}${esc(a.name)}${sessions.length ? `<em>${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}${waiting ? ' · needs you' : ''}</em>` : ''}`;
+    d.onclick = () => openTag([...S.selection], a.name);
+    d.title += ' · click to tag';
+    box.append(d);
+  }
+}
+setInterval(renderAgents, 5000);
+
+function renderBoards(boards = []) {
+  const sel = $('#boardPicker');
+  const names = [...new Set([...boards, BOARD])].sort();
+  sel.innerHTML = names.map((b) => `<option ${b === BOARD ? 'selected' : ''}>${b}</option>`).join('') + '<option value="__new">+ New board…</option>';
+}
+$('#boardPicker').onchange = (e) => {
+  let v = e.target.value;
+  if (v === '__new') { v = prompt('Board name (letters, numbers, - and _)'); if (!v) return renderBoards(); }
+  location.search = `?board=${encodeURIComponent(v)}`;
+};
+
+function describe(el) {
+  const t = (el?.text || '').replace(/\s+/g, ' ').slice(0, 40);
+  return t ? `${el.type} “${t}”` : el?.type || 'element';
+}
+function logFeed(author, ops) {
+  const counts = {};
+  for (const o of ops) counts[o.op] = (counts[o.op] || 0) + 1;
+  const verb = { add: 'added', update: 'updated', delete: 'deleted' };
+  let text = Object.entries(counts).map(([k, n]) => `${verb[k]} ${n}`).join(', ');
+  if (ops.length === 1 && ops[0].op !== 'delete') text = `${verb[ops[0].op]} ${describe(S.elements.get(ops[0].id))}`;
+  S.feed.unshift({ author, text, ids: ops.filter((o) => o.op !== 'delete').map((o) => o.id), ts: Date.now() });
+  S.feed = S.feed.slice(0, 100);
+  renderFeed();
+}
+function renderFeed() {
+  const list = $('#feedList');
+  list.innerHTML = '';
+  for (const f of S.feed) {
+    const li = document.createElement('li');
+    li.innerHTML = `${avatar(f.author)}<b></b><span></span><time>${new Date(f.ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>`;
+    li.querySelector('b').textContent = f.author;
+    li.querySelector('span').textContent = f.text;
+    li.onclick = () => { const els = f.ids.map((id) => S.elements.get(id)).filter(Boolean); if (els.length) { fitTo(boundsOf(els), 1.25); flash(f.ids, f.author); } };
+    list.append(li);
+  }
+  if (!S.feed.length) list.innerHTML = '<li style="color:var(--muted)">Agent changes will show up here.</li>';
+}
+$('#feedBtn').onclick = () => { if ($('#feed').hidden) showTaskPanel(); else { $('#feed').hidden = true; S.thread = null; } };
+$('#feedClose').onclick = () => { $('#feed').hidden = true; S.thread = null; };
+
+let toastTimer;
+function toast(msg, onClick) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  t.classList.toggle('clickable', !!onClick);
+  t.onclick = onClick ? () => { t.hidden = true; onClick(); } : null;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, onClick ? 5000 : 2600);
+}
+
+function setTool(t) {
+  S.tool = t;
+  for (const b of document.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === t);
+  stage.className = `tool-${t}`;
+  if (typeof updatePassive === 'function') updatePassive();
+}
+for (const b of document.querySelectorAll('[data-tool]')) b.onclick = () => setTool(b.dataset.tool);
+
+$('#zoomIn').onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, 1.25);
+$('#zoomOut').onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, 0.8);
+$('#zoomLabel').onclick = () => fitTo(boundsOf([...S.elements.values()]));
+
+const swatches = $('#swatches');
+for (const c of SWATCHES) {
+  const b = document.createElement('button');
+  b.className = 'swatch'; b.title = c; b.style.background = c === 'white' ? '#fff' : (FILL[c] && c !== 'black' ? INK[c] : FILL[c]);
+  b.onclick = () => updateElements([...S.selection], (el) => { el.color = c; });
+  swatches.append(b);
+}
+$('#ctxbar').onclick = (e) => {
+  const act = e.target.closest('button')?.dataset.act; if (!act) return;
+  const ids = [...S.selection];
+  if (act === 'del') deleteElements(ids);
+  if (act === 'dup') duplicate(ids);
+  if (act === 'tag') openTag(ids);
+  if (act === 'front') { let z = maxZ(); updateElements(ids, (el) => { el.z = ++z; }); }
+  if (act === 'back') { let z = minZ(); updateElements(ids, (el) => { el.z = --z; }); }
+  if (act === 'ask') {
+    const text = `On the jdraw canvas (board "${BOARD}"), look at: ${ids.map((id) => `${id} (${describe(S.elements.get(id))})`).join(', ')}`;
+    navigator.clipboard.writeText(text).then(() => toast('Reference copied. Paste it to your agent.'));
+  }
+};
+
+$('#helpBtn').onclick = () => {
+  const o = location.origin;
+  $('#helpCmds').textContent = [
+    `# Claude Code`,
+    `claude mcp add -s user --transport http jdraw ${o}/mcp?agent=claude`,
+    ``,
+    `# Codex`,
+    `codex mcp add jdraw --url ${o}/mcp?agent=codex`,
+    ``,
+    `# Pi`,
+    `pi mcp add jdraw --url ${o}/mcp?agent=pi`,
+    ``,
+    `# Anything else (stdio MCP bridge)`,
+    `node <jdraw folder>/bin/jdraw-mcp.mjs --agent <name>`,
+  ].join('\n');
+  $('#help').showModal();
+};
+
+// ---------------------------------------------------------------------------- editing
+function startEdit(id, isNew = false) {
+  const el = S.elements.get(id), n = nodes.get(id);
+  if (!el || !n || el.type === 'arrow' || el.type === 'draw') return;
+  S.editing = id;
+  const target = n.querySelector('.label') || n.querySelector('.content');
+  const snap = snapshot([id]);
+  renderEl(el); renderSelection();
+  target.contentEditable = 'plaintext-only';
+  target.textContent = el.text || '';
+  target.focus();
+  document.getSelection().selectAllChildren(target);
+  const done = (cancel) => {
+    target.removeEventListener('blur', onBlur);
+    target.removeEventListener('keydown', onKey);
+    target.contentEditable = 'false';
+    S.editing = null;
+    const cur = S.elements.get(id);
+    if (cur && !cancel) {
+      cur.text = target.innerText.replace(/\n$/, '');
+      renderEl(cur);
+      if (isNew) {
+        // Brand-new element: it only reaches the server now, as one add.
+        S.elements.delete(id);
+        if (cur.text || cur.type !== 'text') addElements([cur]);
+      } else commitDiffs(snap);
+      tagFromMentions(cur, isNew ? '' : snap.get(id)?.text || '');
+    } else if (isNew) S.elements.delete(id);
+    renderAll();
+  };
+  const onBlur = () => done(false);
+  const onKey = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || el.type === 'frame'))) { e.preventDefault(); target.blur(); }
+  };
+  target.addEventListener('blur', onBlur);
+  target.addEventListener('keydown', onKey);
+}
+
+function duplicate(ids, offset = 24) {
+  copyElements(ids.map((id) => S.elements.get(id)).filter(Boolean), offset);
+}
+function copyElements(els, offset) {
+  const map = new Map();
+  for (const el of els) map.set(el.id, uid());
+  let z = maxZ();
+  const copies = els.map((el) => {
+    const c = { ...clone(el), id: map.get(el.id), author: 'you', editedBy: undefined, createdAt: Date.now(), z: ++z };
+    delete c.editedBy;
+    if (c.type === 'draw') c.points = c.points.map(([x, y]) => [x + offset, y + offset]);
+    else if (c.type === 'arrow') {
+      for (const k of ['from', 'to']) {
+        if (c[k].id) c[k] = map.has(c[k].id) ? { id: map.get(c[k].id) } : c[k];
+        else c[k] = { x: c[k].x + offset, y: c[k].y + offset };
+      }
+    } else { c.x += offset; c.y += offset; }
+    return c;
+  });
+  addElements(copies);
+}
+
+// ---------------------------------------------------------------------------- pointer
+function elementAt(clientX, clientY, exclude) {
+  for (const t of document.elementsFromPoint(clientX, clientY)) {
+    const n = t.closest?.('.el, g[data-id]');
+    if (n && n.dataset.id !== exclude && S.elements.has(n.dataset.id)) return S.elements.get(n.dataset.id);
+  }
+  return null;
+}
+function translate(el, snap, dx, dy) {
+  if (el.type === 'draw') el.points = snap.points.map(([x, y]) => [x + dx, y + dy]);
+  else if (el.type === 'arrow') {
+    for (const k of ['from', 'to']) if (!snap[k].id) el[k] = { x: snap[k].x + dx, y: snap[k].y + dy };
+  } else { el.x = snap.x + dx; el.y = snap.y + dy; }
+}
+
+stage.addEventListener('pointerdown', (e) => {
+  if (S.editing) return;
+  const w = toWorld(e.clientX, e.clientY);
+  if (e.target.closest('[data-ax]')) return; // artifact header buttons
+  const pill = e.target.closest('.taskpill');
+  if (pill) { pill.click(); return; } // opens that session's thread
+  // Media controls are interactive: clicking them selects the element but doesn't drag it.
+  const media = e.target.closest('video, audio');
+  if (media && !stage.classList.contains('passive') && S.tool === 'select') {
+    const id = media.closest('.el').dataset.id;
+    if (!S.selection.has(id)) { S.selection = new Set([id]); renderSelection(); sendPresence(); }
+    return;
+  }
+
+  if (e.button === 1 || S.space || S.tool === 'hand') {
+    S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: { ...S.cam } };
+    stage.classList.add('panning', 'down');
+    stage.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (e.button !== 0) return;
+  stage.setPointerCapture(e.pointerId);
+
+  const handle = e.target.closest('.handle');
+  if (handle) {
+    const id = [...S.selection][0];
+    S.drag = { kind: 'resize', id, handle: handle.dataset.handle, start: w, snaps: snapshot([id]) };
+    return;
+  }
+
+  const t = S.tool;
+  if (t === 'note' || t === 'text') {
+    const el = t === 'note' ? newEl('note', { x: w.x - 110, y: w.y - 90, w: 220, h: 180, color: 'yellow', text: '' })
+      : newEl('text', { x: w.x, y: w.y - 14, w: 320, h: 30, fontSize: 20, text: '' });
+    S.elements.set(el.id, el); renderAll();
+    S.selection = new Set([el.id]);
+    setTool('select');
+    startEditNew(el);
+    return;
+  }
+  if (t === 'rect' || t === 'ellipse' || t === 'frame') {
+    const el = newEl(t, { x: w.x, y: w.y, w: 1, h: 1, color: 'white', ...(t === 'frame' ? { text: 'Frame' } : {}) });
+    S.elements.set(el.id, el);
+    S.drag = { kind: 'create', id: el.id, start: w };
+    return;
+  }
+  if (t === 'arrow') {
+    const target = elementAt(e.clientX, e.clientY);
+    const from = target && target.type !== 'arrow' && target.type !== 'draw' ? { id: target.id } : { x: w.x, y: w.y };
+    const el = newEl('arrow', { from, to: { x: w.x, y: w.y } });
+    S.elements.set(el.id, el);
+    S.drag = { kind: 'arrow', id: el.id };
+    return;
+  }
+  if (t === 'pen') {
+    const el = newEl('draw', { points: [[w.x, w.y], [w.x, w.y]], color: 'black' });
+    S.elements.set(el.id, el);
+    S.drag = { kind: 'pen', id: el.id };
+    return;
+  }
+
+  // select tool
+  const hitNode = e.target.closest('.el, g[data-id]');
+  let hit = hitNode && S.elements.get(hitNode.dataset.id);
+  const onFrameBody = hit?.type === 'frame' && !e.target.closest('.label') && !S.selection.has(hit.id);
+  if (hit && !onFrameBody) {
+    if (e.shiftKey) { S.selection.has(hit.id) ? S.selection.delete(hit.id) : S.selection.add(hit.id); }
+    else if (!S.selection.has(hit.id)) S.selection = new Set([hit.id]);
+    if (e.altKey) { duplicate([...S.selection], 0); }
+    // Moving a frame carries everything inside it.
+    const ids = new Set(S.selection);
+    for (const id of [...ids]) {
+      const f = S.elements.get(id);
+      if (f?.type === 'frame') for (const el of S.elements.values()) { const r = rectOf(el); if (r && el.id !== id && contains(f, r)) ids.add(el.id); }
+    }
+    S.drag = { kind: 'move', start: w, snaps: snapshot([...ids]), moved: false };
+    renderSelection(); sendPresence();
+    return;
+  }
+  S.drag = { kind: 'marquee', sx: e.clientX, sy: e.clientY, base: e.shiftKey ? new Set(S.selection) : new Set(), frame: onFrameBody ? hit.id : null };
+  if (!e.shiftKey) { S.selection.clear(); renderSelection(); }
+});
+
+function startEditNew(el) {
+  requestAnimationFrame(() => startEdit(el.id, true));
+}
+
+stage.addEventListener('pointermove', (e) => {
+  const d = S.drag; if (!d) return;
+  const w = toWorld(e.clientX, e.clientY);
+  if (d.kind === 'pan') {
+    S.cam.x = d.cam.x + (e.clientX - d.sx); S.cam.y = d.cam.y + (e.clientY - d.sy); applyCam();
+    return;
+  }
+  if (d.kind === 'move') {
+    let dx = w.x - d.start.x, dy = w.y - d.start.y;
+    if (!d.moved && Math.hypot(dx * S.cam.z, dy * S.cam.z) < 3) return;
+    d.moved = true;
+    if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+    for (const [id, snap] of d.snaps) { const el = S.elements.get(id); if (el) translate(el, snap, Math.round(dx), Math.round(dy)); }
+  } else if (d.kind === 'resize') {
+    const el = S.elements.get(d.id), s = d.snaps.get(d.id);
+    if (!el) return;
+    let x1 = s.x, y1 = s.y, x2 = s.x + s.w, y2 = s.y + s.h;
+    if (d.handle.includes('w')) x1 = w.x; else x2 = w.x;
+    if (d.handle.includes('n')) y1 = w.y; else y2 = w.y;
+    if (e.shiftKey && s.w && s.h) { const ratio = s.w / s.h; const nw = Math.abs(x2 - x1); const nh = nw / ratio; if (d.handle.includes('n')) y1 = y2 - nh; else y2 = y1 + nh; }
+    el.x = Math.round(Math.min(x1, x2)); el.y = Math.round(Math.min(y1, y2));
+    el.w = Math.max(20, Math.round(Math.abs(x2 - x1))); el.h = Math.max(20, Math.round(Math.abs(y2 - y1)));
+  } else if (d.kind === 'create') {
+    const el = S.elements.get(d.id);
+    el.x = Math.min(d.start.x, w.x); el.y = Math.min(d.start.y, w.y);
+    el.w = Math.abs(w.x - d.start.x); el.h = Math.abs(w.y - d.start.y);
+    if (e.shiftKey) el.h = el.w;
+  } else if (d.kind === 'arrow') {
+    S.elements.get(d.id).to = { x: w.x, y: w.y };
+  } else if (d.kind === 'pen') {
+    const pts = S.elements.get(d.id).points, last = pts[pts.length - 1];
+    if (Math.hypot(last[0] - w.x, last[1] - w.y) * S.cam.z > 2) pts.push([Math.round(w.x * 10) / 10, Math.round(w.y * 10) / 10]);
+  } else if (d.kind === 'marquee') {
+    const m = $('#marquee');
+    const x = Math.min(d.sx, e.clientX), y = Math.min(d.sy, e.clientY), mw = Math.abs(e.clientX - d.sx), mh = Math.abs(e.clientY - d.sy);
+    d.moved = mw + mh > 4;
+    Object.assign(m.style, { left: `${x}px`, top: `${y}px`, width: `${mw}px`, height: `${mh}px` });
+    m.hidden = !d.moved;
+    const a = toWorld(x, y), b = toWorld(x + mw, y + mh), r = { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
+    S.selection = new Set(d.base);
+    for (const el of S.elements.values()) {
+      const er = rectOf(el); if (!er) continue;
+      if (el.type === 'frame' ? contains(r, er) : intersects(r, er)) S.selection.add(el.id);
+    }
+    renderSelection();
+    return;
+  }
+  scheduleRender();
+});
+
+stage.addEventListener('pointerup', (e) => {
+  const d = S.drag; if (!d) return;
+  S.drag = null;
+  stage.classList.remove('down');
+  if (!S.space && S.tool !== 'hand') stage.classList.remove('panning');
+  if (d.kind === 'move') { if (d.moved) commitDiffs(d.snaps); }
+  else if (d.kind === 'resize') commitDiffs(d.snaps);
+  else if (d.kind === 'create') {
+    const el = S.elements.get(d.id);
+    if (el.w < 8 && el.h < 8) {
+      const def = { rect: [200, 120], ellipse: [160, 160], frame: [1280, 800] }[el.type];
+      el.w = def[0]; el.h = def[1]; el.x = d.start.x - (el.type === 'frame' ? 0 : el.w / 2); el.y = d.start.y - (el.type === 'frame' ? 0 : el.h / 2);
+    }
+    for (const k of ['x', 'y', 'w', 'h']) el[k] = Math.round(el[k]);
+    S.elements.delete(el.id);
+    addElements([el]);
+    setTool('select');
+  } else if (d.kind === 'arrow') {
+    const el = S.elements.get(d.id);
+    const target = elementAt(e.clientX, e.clientY, el.id);
+    if (target && target.type !== 'arrow' && target.type !== 'draw' && target.id !== el.from.id) el.to = { id: target.id };
+    const a = endPoint(el.from), b = endPoint(el.to);
+    S.elements.delete(el.id);
+    if (a && b && Math.hypot(a.x - b.x, a.y - b.y) > 10) addElements([el]);
+    setTool('select');
+  } else if (d.kind === 'pen') {
+    const el = S.elements.get(d.id);
+    S.elements.delete(el.id);
+    if (el.points.length > 2) addElements([el], false);
+  } else if (d.kind === 'marquee') {
+    $('#marquee').hidden = true;
+    if (!d.moved && d.frame) S.selection = new Set([d.frame]);
+    sendPresence();
+  }
+  scheduleRender();
+});
+
+stage.addEventListener('dblclick', (e) => {
+  const n = e.target.closest('.el, g[data-id]');
+  if (n) { S.editingLabel = !!e.target.closest('.label'); startEdit(n.dataset.id); S.editingLabel = false; return; }
+  const w = toWorld(e.clientX, e.clientY);
+  const el = newEl('text', { x: w.x, y: w.y - 14, w: 320, h: 30, fontSize: 20, text: '' });
+  S.elements.set(el.id, el); renderAll();
+  S.selection = new Set([el.id]);
+  startEditNew(el);
+});
+
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01));
+  else { S.cam.x -= e.deltaX; S.cam.y -= e.deltaY; applyCam(); }
+}, { passive: false });
+
+// ---------------------------------------------------------------------------- keyboard
+const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', f: 'frame' };
+addEventListener('keydown', (e) => {
+  if (S.editing || e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], dialog')) return;
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (e.key === ' ' && !S.space) { S.space = true; stage.classList.add('panning', 'passive'); e.preventDefault(); return; }
+  if (mod && k === 'z') { e.preventDefault(); undoRedo(e.shiftKey); return; }
+  if (mod && k === 'y') { e.preventDefault(); undoRedo(true); return; }
+  if (mod && k === 'd') { e.preventDefault(); duplicate([...S.selection]); return; }
+  if (mod && k === 'a') { e.preventDefault(); S.selection = new Set(S.elements.keys()); renderSelection(); sendPresence(); return; }
+  if (mod && (k === '=' || k === '+')) { e.preventDefault(); zoomAt(innerWidth / 2, innerHeight / 2, 1.25); return; }
+  if (mod && k === '-') { e.preventDefault(); zoomAt(innerWidth / 2, innerHeight / 2, 0.8); return; }
+  if (mod && k === '0') { e.preventDefault(); zoomAt(innerWidth / 2, innerHeight / 2, 1 / S.cam.z); return; }
+  if (mod) return;
+  if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) { fitTo(boundsOf([...S.elements.values()])); return; }
+  if (e.key === '@' || (e.shiftKey && e.code === 'Digit2')) { e.preventDefault(); openTag([...S.selection]); return; }
+  if ((e.key === 'Backspace' || e.key === 'Delete') && S.selection.size) { e.preventDefault(); deleteElements([...S.selection]); return; }
+  if (e.key === 'Escape') { S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
+  if (e.key === 'Enter' && S.selection.size === 1) { e.preventDefault(); startEdit([...S.selection][0]); return; }
+  if (e.key.startsWith('Arrow') && S.selection.size) {
+    e.preventDefault();
+    const step = e.shiftKey ? 10 : 1;
+    const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0, dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+    const snaps = snapshot([...S.selection]);
+    for (const [id, s] of snaps) translate(S.elements.get(id), s, dx, dy);
+    commitDiffs(snaps);
+    return;
+  }
+  if (e.key === ']' && S.selection.size) { let z = maxZ(); updateElements([...S.selection], (el) => { el.z = ++z; }); return; }
+  if (e.key === '[' && S.selection.size) { let z = minZ(); updateElements([...S.selection], (el) => { el.z = --z; }); return; }
+  if (TOOL_KEYS[k] && !e.altKey) setTool(TOOL_KEYS[k]);
+});
+addEventListener('keyup', (e) => {
+  if (e.key === ' ') { S.space = false; if (S.tool !== 'hand' && !S.drag) stage.classList.remove('panning'); updatePassive(); }
+});
+
+// ---------------------------------------------------------------------------- clipboard & drop
+const CLIP_PREFIX = 'jdraw-elements:';
+addEventListener('copy', (e) => {
+  if (S.editing || !S.selection.size || document.getSelection().toString()) return;
+  e.preventDefault();
+  const els = [...S.selection].map((id) => clone(S.elements.get(id)));
+  e.clipboardData.setData('text/plain', CLIP_PREFIX + JSON.stringify(els));
+});
+addEventListener('cut', (e) => {
+  if (S.editing || !S.selection.size) return;
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', CLIP_PREFIX + JSON.stringify([...S.selection].map((id) => clone(S.elements.get(id)))));
+  deleteElements([...S.selection]);
+});
+
+const isMedia = (f) => /^(image|video|audio)\//.test(f.type);
+async function uploadMedia(file, at) {
+  toast(`Uploading ${file.name || 'file'}…`);
+  const r = await fetch(`/api/assets?name=${encodeURIComponent(file.name || 'file')}`, { method: 'POST', body: file }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  const kind = file.type.split('/')[0];
+  let w = 480, h = 320;
+  if (kind === 'image') {
+    const img = new Image(); img.src = r.url; await img.decode().catch(() => {});
+    const scale = Math.min(1, 640 / (img.naturalWidth || 640));
+    w = Math.round((img.naturalWidth || 480) * scale); h = Math.round((img.naturalHeight || 320) * scale);
+  } else if (kind === 'video') {
+    const v = document.createElement('video'); v.preload = 'metadata'; v.src = r.url;
+    await new Promise((ok) => { v.onloadedmetadata = ok; v.onerror = ok; setTimeout(ok, 4000); });
+    const vw = v.videoWidth || 1280, vh = v.videoHeight || 720, scale = Math.min(1, 720 / vw);
+    w = Math.round(vw * scale); h = Math.round(vh * scale);
+  } else { w = 360; h = 64; }
+  const name = file.name && !/^image\.\w+$/.test(file.name) ? file.name : '';
+  addElements([newEl(kind, { x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h, src: r.url, text: name, ...(kind === 'video' ? { controls: true } : {}) })]);
+}
+const viewCenter = () => toWorld(innerWidth / 2, innerHeight / 2);
+
+// YouTube/Vimeo/Loom share links become their embeddable form.
+function embedUrl(u) {
+  try {
+    const url = new URL(u);
+    const yt = url.hostname.includes('youtube.com') ? url.searchParams.get('v') : url.hostname === 'youtu.be' ? url.pathname.slice(1) : null;
+    if (yt) return `https://www.youtube.com/embed/${yt}`;
+    if (url.hostname === 'vimeo.com' && /^\/\d+/.test(url.pathname)) return `https://player.vimeo.com/video${url.pathname}`;
+    if (url.hostname.endsWith('loom.com') && url.pathname.startsWith('/share/')) return u.replace('/share/', '/embed/');
+    return u;
+  } catch { return u; }
+}
+
+addEventListener('paste', async (e) => {
+  if (S.editing || e.target.closest?.('input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]')) return;
+  const files = [...e.clipboardData.files].filter(isMedia);
+  if (files.length) { e.preventDefault(); for (const f of files) await uploadMedia(f, viewCenter()); return; }
+  const text = e.clipboardData.getData('text/plain');
+  if (!text) return;
+  e.preventDefault();
+  if (text.startsWith(CLIP_PREFIX)) {
+    try {
+      copyElements(JSON.parse(text.slice(CLIP_PREFIX.length)), 32);
+    } catch { toast('Could not paste'); }
+    return;
+  }
+  const c = viewCenter(), t = text.trim();
+  // A pasted link becomes a live embed; pasted HTML becomes a running artifact.
+  if (/^https?:\/\/\S+$/.test(t)) {
+    if (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(t)) return addElements([newEl('video', { x: Math.round(c.x - 320), y: Math.round(c.y - 180), w: 640, h: 360, src: t, controls: true })]);
+    return addElements([newEl('embed', { x: Math.round(c.x - 512), y: Math.round(c.y - 360), w: 1024, h: 720, url: embedUrl(t), text: t })]);
+  }
+  if (/^<(!doctype|html|svg|div|body|style|script|main|section)/i.test(t)) {
+    return addElements([newEl('html', { x: Math.round(c.x - 400), y: Math.round(c.y - 300), w: 800, h: 600, html: t, text: 'Pasted HTML' })]);
+  }
+  addElements([newEl('note', { x: Math.round(c.x - 110), y: Math.round(c.y - 90), w: 220, h: 180, color: 'yellow', text })]);
+});
+
+stage.addEventListener('dragover', (e) => e.preventDefault());
+stage.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const at = toWorld(e.clientX, e.clientY);
+  const files = [...e.dataTransfer.files].filter(isMedia);
+  if (!files.length && [...e.dataTransfer.files].length) toast('Drop images, videos or audio. For a folder or app, ask an agent to add it as an html artifact.');
+  for (const f of files) await uploadMedia(f, at);
+  const link = !files.length && e.dataTransfer.getData('text/uri-list');
+  if (link) addElements([newEl('embed', { x: Math.round(at.x - 512), y: Math.round(at.y - 360), w: 1024, h: 720, url: embedUrl(link.split('\n')[0]), text: link.split('\n')[0] })]);
+});
+
+// ---------------------------------------------------------------------------- artifacts
+// Artifacts take the pointer (so you can click, type and play in them) unless you're
+// moving things around, panning, using another tool, or zoomed far out.
+function updatePassive() {
+  stage.classList.toggle('passive', !!S.drag || S.space || S.tool !== 'select' || S.cam.z < 0.3);
+}
+stage.addEventListener('pointerdown', () => requestAnimationFrame(updatePassive));
+addEventListener('pointerup', () => requestAnimationFrame(updatePassive));
+
+layer.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ax]'); if (!b) return;
+  e.stopPropagation();
+  const n = b.closest('.el'), el = S.elements.get(n.dataset.id); if (!el) return;
+  const frame = n.querySelector('iframe, video, audio');
+  if (b.dataset.ax === 'reload' && frame) { const src = artifactSrc(el); frame.src = el.type === 'embed' ? src : `${src}&r=${Date.now()}`; S.artifactErrors.delete(el.id); renderErrors(n, el.id); }
+  if (b.dataset.ax === 'open') window.open(el.type === 'html' ? artifactSrc(el, true) : el.url || el.src, '_blank', 'noopener');
+  if (b.dataset.ax === 'full') (frame || n).requestFullscreen?.();
+});
+layer.addEventListener('dblclick', (e) => { if (e.target.closest('[data-ax]')) e.stopPropagation(); }, true);
+
+// Errors from running artifacts: shown on the artifact and reported to agents via canvas_read.
+addEventListener('message', (e) => {
+  const d = e.data;
+  if (!d?.__canvasArtifact || e.origin !== artifactOrigin()) return;
+  const id = String(d.id);
+  if (!S.elements.has(id)) return;
+  if (d.wheel) {
+    const r = nodes.get(id)?.querySelector('iframe')?.getBoundingClientRect(); if (!r) return;
+    return zoomAt(r.left + d.wheel.x * S.cam.z, r.top + d.wheel.y * S.cam.z, Math.exp(-d.wheel.dy * 0.01));
+  }
+  const list = S.artifactErrors.get(id) || [];
+  if (d.level === 'error') { list.push(d.msg); S.artifactErrors.set(id, list.slice(-20)); renderErrors(nodes.get(id), id); }
+  fetch(`/api/artifact-log?board=${BOARD}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, level: d.level, msg: d.msg }) }).catch(() => {});
+});
+
+addEventListener('resize', sendPresence);
+
+// ---------------------------------------------------------------------------- boot
+(async () => {
+  setTool('select');
+  if (!BOARD) BOARD = (await fetch('/api/boards').then((r) => r.json())).default;
+  document.title = `${BOARD} · jdraw`;
+  await loadState();
+  const saved = localStorage.getItem(`cam:${BOARD}`);
+  if (saved) { S.cam = JSON.parse(saved); applyCam(); }
+  else fitTo(boundsOf([...S.elements.values()]), 1, false);
+  connect();
+  sendPresence();
+})();
+
+
+// ---------------------------------------------------------------------------- tagging agents
+const MENTION_RE = /(^|\s)@([a-z][\w-]*)/gi;
+function mentions(text) {
+  const out = new Set();
+  for (const m of String(text || '').matchAll(MENTION_RE)) if (S.launchers.includes(m[2].toLowerCase()) || m[2].toLowerCase() === 'any') out.add(m[2].toLowerCase());
+  return out;
+}
+// Writing "@codex make this darker" in a note tags codex with that note.
+function tagFromMentions(el, before) {
+  if (!el?.text || !S.elements.has(el.id)) return;
+  const old = mentions(before);
+  for (const agent of mentions(el.text)) if (!old.has(agent)) createTask(agent, el.text, [el.id], true);
+}
+
+async function createTask(agent, prompt, targets, dispatch, open = false) {
+  const r = await fetch(`/api/tasks?board=${BOARD}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent, prompt, targets, dispatch }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  S.tasks.set(r.id, r);
+  toast(dispatch ? `Started ${agent} #${r.n}.` : `Queued for ${agent}. Ask it to check its canvas tasks.`);
+  if (open) openThread(r.id);
+}
+async function sendMessage(id, text) {
+  const r = await fetch(`/api/tasks/${id}/messages?board=${BOARD}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) toast(r.error);
+}
+
+const sessionName = (t) => `${t.agent} #${t.n || 1}`;
+const ACTIVE = ['queued', 'running', 'waiting'];
+const STATUS = { queued: 'starting…', running: 'working…', waiting: 'needs you', done: 'done', failed: 'failed', cancelled: 'stopped' };
+
+let tagAgent = null, tagTargets = [];
+function fillSessions() {
+  const sel = $('#tagSession');
+  const mine = [...S.tasks.values()].filter((t) => t.agent === tagAgent).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
+  sel.innerHTML = `<option value="">New ${esc(tagAgent)} session</option>` + mine.map((t) =>
+    `<option value="${esc(t.id)}">Continue ${esc(sessionName(t))}: ${esc(t.title)} (${STATUS[t.status] || t.status})</option>`).join('');
+}
+function openTag(ids, agent) {
+  tagTargets = ids.filter((id) => S.elements.has(id));
+  tagAgent = agent || tagAgent || S.launchers[0];
+  const box = $('#tagAgents');
+  box.innerHTML = '';
+  for (const name of S.launchers) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `tagagent${name === tagAgent ? ' on' : ''}`;
+    const busy = [...S.tasks.values()].filter((t) => t.agent === name && ACTIVE.includes(t.status)).length;
+    b.innerHTML = `${avatar(name)}<span>${esc(name)}</span>${busy ? `<small>${busy} working</small>` : ''}`;
+    b.onclick = () => { tagAgent = name; for (const x of box.children) x.classList.toggle('on', x === b); fillSessions(); $('#tagPrompt').focus(); };
+    box.append(b);
+  }
+  fillSessions();
+  $('#tagTargets').textContent = tagTargets.length
+    ? `On ${tagTargets.length === 1 ? describe(S.elements.get(tagTargets[0])) : `${tagTargets.length} selected elements`}`
+    : 'Nothing selected: the agent can work anywhere on the board.';
+  $('#tagPrompt').value = '';
+  $('#tagDialog').showModal();
+  $('#tagPrompt').focus();
+}
+$('#tagBtn').onclick = () => openTag([...S.selection]);
+$('#tagPrompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#tagSend').click(); } });
+$('#tagDialog').addEventListener('close', () => {
+  if ($('#tagDialog').returnValue !== 'send') return;
+  const prompt = $('#tagPrompt').value.trim();
+  if (!prompt) return toast('Tell the agent what to do.');
+  const existing = $('#tagSession').value;
+  if (existing) {
+    const extra = tagTargets.length ? `\n\n(Look at: ${tagTargets.map((id) => `${id} ${describe(S.elements.get(id))}`).join(', ')})` : '';
+    sendMessage(existing, prompt + extra);
+    openThread(existing);
+  } else createTask(tagAgent, prompt, tagTargets, $('#tagRun').checked, true);
+});
+
+// Unread = agent messages you haven't seen in the thread view.
+const seen = JSON.parse(localStorage.getItem('jdraw:seen') || '{}');
+const unread = (t) => t.messages.filter((m) => m.from !== 'you' && m.ts > (seen[t.id] || 0)).length;
+function markSeen(t) { seen[t.id] = Math.max(...t.messages.map((m) => m.ts), 0); localStorage.setItem('jdraw:seen', JSON.stringify(seen)); }
+
+function onTask(task, created) {
+  const prev = S.tasks.get(task.id);
+  S.tasks.set(task.id, task);
+  const last = task.messages[task.messages.length - 1];
+  const prevLast = prev?.messages?.[prev.messages.length - 1];
+  const openHere = S.thread === task.id && !$('#feed').hidden;
+  if (last && last.id !== prevLast?.id && last.from !== 'you' && !openHere) {
+    toast(`${last.from === 'system' ? sessionName(task) : `${sessionName(task)}`}: ${last.text.replace(/\s+/g, ' ').slice(0, 100)}`, () => openThread(task.id));
+  } else if (prev && prev.status !== task.status && task.status === 'waiting' && !openHere) toast(`${sessionName(task)} needs you`, () => openThread(task.id));
+  if (created && task.by !== 'you') toast(`${task.by} started ${sessionName(task)}`, () => openThread(task.id));
+  renderTasks();
+  renderAgents();
+  refreshWorking();
+  if (S.thread === task.id) renderThread();
+  for (const id of task.targets) { const el = S.elements.get(id), n = nodes.get(id); if (el && n) renderTaskPill(n, el); }
+}
+
+// Latest session on an element, shown as a pill on its top-left corner.
+function renderTaskPill(n, el) {
+  const on = [...S.tasks.values()].filter((t) => t.targets.includes(el.id));
+  const active = on.filter((t) => ACTIVE.includes(t.status));
+  const task = active.sort((a, b) => b.updatedAt - a.updatedAt)[0] || on.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  let pill = n.querySelector('.taskpill');
+  const recent = task && (ACTIVE.includes(task.status) || Date.now() - (task.endedAt || task.updatedAt) < 10 * 60000);
+  if (!recent) { pill?.remove(); return; }
+  if (!pill) { pill = document.createElement('span'); n.append(pill); }
+  pill.onclick = (e) => { e.stopPropagation(); openThread(task.id); };
+  pill.className = `taskpill s-${task.status}`;
+  pill.title = `${sessionName(task)}: ${task.title}\nClick to open the conversation`;
+  const more = active.length > 1 ? ` +${active.length - 1}` : '';
+  pill.innerHTML = `${avatar(task.agent)}${esc(sessionName(task))} · ${STATUS[task.status]}${more}${unread(task) ? '<b class="dot"></b>' : ''}`;
+}
+
+function showTaskPanel() { $('#feed').hidden = false; $('#thread').hidden = true; $('#feedMain').hidden = false; S.thread = null; renderFeed(); renderTasks(); }
+
+function renderTasks() {
+  const all = [...S.tasks.values()];
+  const active = all.filter((t) => ACTIVE.includes(t.status)).length;
+  const needs = all.filter((t) => t.status === 'waiting' || unread(t)).length;
+  const count = $('#taskCount');
+  count.hidden = !(active || needs); count.textContent = active || needs;
+  count.classList.toggle('alert', all.some((t) => t.status === 'waiting'));
+  const list = $('#taskList');
+  if (!list) return;
+  list.innerHTML = '';
+  const tasks = all.sort((a, b) => (ACTIVE.includes(b.status) - ACTIVE.includes(a.status)) || b.updatedAt - a.updatedAt).slice(0, 50);
+  for (const t of tasks) {
+    const li = document.createElement('li');
+    li.className = `task s-${t.status}`;
+    const last = [...t.messages].reverse().find((m) => m.from !== 'system') || t.messages[0];
+    const u = unread(t);
+    li.innerHTML = `${avatar(t.agent)}<div class="tbody"><div class="thead"><b>${esc(sessionName(t))}</b><span class="status">${STATUS[t.status] || t.status}</span>
+      ${u ? `<span class="unread">${u}</span>` : ''}<time>${new Date(t.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
+      <div class="ttitle">${esc(t.title)}</div>
+      <div class="tlast">${last && last.from !== t.messages[0].from || t.messages.length > 1 ? `<span>${last.from === 'you' ? 'You' : esc(last.from)}:</span> ${esc(last.text.replace(/\s+/g, ' ').slice(0, 140))}` : ''}</div></div>`;
+    li.onclick = () => openThread(t.id);
+    list.append(li);
+  }
+  if (!tasks.length) list.innerHTML = '<li class="muted">Select something and press @ (or write @claude in a note) to start an agent session.</li>';
+}
+
+// ---- thread view: a conversation with one agent session
+S.thread = null;
+function openThread(id) {
+  if (!S.tasks.has(id)) return;
+  S.thread = id;
+  $('#feed').hidden = false;
+  $('#feedMain').hidden = true;
+  $('#thread').hidden = false;
+  renderThread(true);
+  $('#threadInput').focus();
+}
+function md(text) {
+  // Minimal, safe formatting for agent messages: code, bold, line breaks.
+  return esc(text).replace(/```([\s\S]*?)```/g, (_, c) => `<pre>${c.replace(/^\w*\n/, '')}</pre>`).replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+}
+function renderThread(scroll) {
+  const t = S.tasks.get(S.thread); if (!t) return;
+  $('#threadWho').innerHTML = `${avatar(t.agent)}<b>${esc(sessionName(t))}</b><span class="status s-${t.status}">${STATUS[t.status] || t.status}</span>`;
+  $('#threadTitle').textContent = t.title;
+  $('#threadStop').hidden = !ACTIVE.includes(t.status);
+  $('#threadDelete').hidden = ACTIVE.includes(t.status);
+  $('#threadFocus').hidden = !t.targets.some((id) => S.elements.has(id));
+  $('#threadLog').hidden = !t.dispatch;
+  const box = $('#threadMsgs');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.innerHTML = '';
+  for (const m of t.messages) {
+    const li = document.createElement('li');
+    const who = m.from === 'you' ? 'you' : m.from === 'system' ? 'system' : 'agent';
+    li.className = `msg ${who}${m.final ? ' final' : ''}`;
+    li.innerHTML = who === 'agent'
+      ? `${avatar(m.from)}<div class="bubble">${md(m.text)}</div>`
+      : `<div class="bubble">${md(m.text)}</div>${who === 'you' && m.delivered === false && ACTIVE.includes(t.status) ? '<small class="pending">sending on its next step…</small>' : ''}`;
+    box.append(li);
+  }
+  if (ACTIVE.includes(t.status) && t.status !== 'waiting') box.insertAdjacentHTML('beforeend', `<li class="msg agent typing">${avatar(t.agent)}<div class="bubble"><i></i><i></i><i></i></div></li>`);
+  if (scroll || atBottom) box.scrollTop = box.scrollHeight;
+  $('#threadInput').placeholder = t.status === 'waiting' ? `Answer ${sessionName(t)}…`
+    : ACTIVE.includes(t.status) ? `Message ${sessionName(t)} while it works…`
+    : t.dispatch ? `Reply to continue ${sessionName(t)}…` : `Message ${sessionName(t)}…`;
+  markSeen(t);
+  renderTasks();
+}
+$('#threadForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('#threadInput').value.trim();
+  if (!text || !S.thread) return;
+  $('#threadInput').value = '';
+  sendMessage(S.thread, text);
+});
+$('#threadInput').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#threadForm').requestSubmit(); }
+  if (e.key === 'Escape') $('#threadInput').blur();
+});
+$('#threadBack').onclick = showTaskPanel;
+$('#threadClose').onclick = () => { $('#feed').hidden = true; S.thread = null; };
+$('#threadDelete').onclick = () => { if (confirm('Delete this session and its conversation?')) fetch(`/api/tasks/${S.thread}?board=${BOARD}`, { method: 'DELETE' }); };
+$('#threadStop').onclick = () => fetch(`/api/tasks/${S.thread}/cancel?board=${BOARD}`, { method: 'POST' });
+$('#threadFocus').onclick = () => {
+  const t = S.tasks.get(S.thread); const els = t.targets.map((id) => S.elements.get(id)).filter(Boolean);
+  if (els.length) { fitTo(boundsOf(els), 1.25); flash(t.targets, t.agent); }
+};
+$('#threadLog').onclick = async () => {
+  const t = S.tasks.get(S.thread);
+  $('#logTitle').textContent = `${sessionName(t)} · ${t.title}`;
+  $('#logBody').textContent = await fetch(`/api/tasks/${t.id}/log?board=${BOARD}`).then((r) => r.text()) || 'No output yet.';
+  $('#logDialog').showModal();
+};
+setInterval(() => { for (const el of S.elements.values()) { const n = nodes.get(el.id); if (n) renderTaskPill(n, el); } }, 60000);
+
+// ---------------------------------------------------------------------------- live "working" highlight
+// An element glows in an agent's colour while that agent works on it: it's the target of the
+// agent's running task, or the agent changed it in the last few seconds.
+function workingMap() {
+  const now = Date.now(), map = new Map();
+  for (const t of S.tasks.values()) if (t.status === 'running' || t.status === 'waiting') for (const id of t.targets) map.set(id, t.agent);
+  for (const [id, a] of S.touched) {
+    if (a.until < now) { S.touched.delete(id); continue; }
+    if (!map.has(id)) map.set(id, a.agent);
+  }
+  return map;
+}
+function refreshWorking() {
+  const map = workingMap();
+  for (const [id, n] of nodes) {
+    const agent = map.get(id);
+    n.classList.toggle('working', !!agent);
+    if (agent) n.style.setProperty('--work', agentColor(agent));
+  }
+  for (const g of lines.querySelectorAll('g[data-id]')) {
+    const agent = map.get(g.dataset.id);
+    g.classList.toggle('working', !!agent);
+    if (agent) g.style.setProperty('--work', agentColor(agent));
+  }
+}
+setInterval(refreshWorking, 1000);
