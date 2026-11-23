@@ -592,7 +592,8 @@ function startEdit(id, isNew = false) {
   const onBlur = () => done(false);
   const onKey = (e) => {
     e.stopPropagation();
-    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || el.type === 'frame'))) { e.preventDefault(); target.blur(); }
+    // Titles (frames, artifacts, images) are one line: Enter finishes. Notes take ⌘Enter.
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || target.classList.contains('label')))) { e.preventDefault(); target.blur(); }
   };
   target.addEventListener('blur', onBlur);
   target.addEventListener('keydown', onKey);
@@ -667,6 +668,7 @@ stage.addEventListener('pointerdown', (e) => {
 
   const t = S.tool;
   if (t === 'note' || t === 'text') {
+    e.preventDefault(); // keep the click from moving focus off the new note's text
     const el = t === 'note' ? newEl('note', { x: w.x - 110, y: w.y - 90, w: 220, h: 180, color: 'yellow', text: '' })
       : newEl('text', { x: w.x, y: w.y - 14, w: 320, h: 30, fontSize: 20, text: '' });
     S.elements.set(el.id, el); renderAll();
@@ -719,7 +721,7 @@ stage.addEventListener('pointerdown', (e) => {
 });
 
 function startEditNew(el) {
-  requestAnimationFrame(() => startEdit(el.id, true));
+  startEdit(el.id, true); // right away, so the first keystrokes land in the note
 }
 
 stage.addEventListener('pointermove', (e) => {
@@ -810,8 +812,11 @@ stage.addEventListener('pointerup', (e) => {
 });
 
 stage.addEventListener('dblclick', (e) => {
-  const n = e.target.closest('.el, g[data-id]');
-  if (n) { S.editingLabel = !!e.target.closest('.label'); startEdit(n.dataset.id); S.editingLabel = false; return; }
+  // The first click captured the pointer on the stage, so e.target is the stage: look at
+  // what is actually under the pointer.
+  const under = document.elementsFromPoint(e.clientX, e.clientY).find((t) => t.closest?.('.el, g[data-id]'));
+  const n = under?.closest('.el, g[data-id]');
+  if (n) { startEdit(n.dataset.id); return; }
   const w = toWorld(e.clientX, e.clientY);
   const el = newEl('text', { x: w.x, y: w.y - 14, w: 320, h: 30, fontSize: 20, text: '' });
   S.elements.set(el.id, el); renderAll();
@@ -1012,6 +1017,7 @@ function tagFromMentions(el, before) {
 }
 
 async function createTask(agent, prompt, targets, dispatch, open = false) {
+  await sendChain; // your pending edits (e.g. the note you just tagged) must reach the server first
   const r = await fetch(`/api/tasks?board=${BOARD}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent, prompt, targets, dispatch }),
   }).then((x) => x.json()).catch((e) => ({ error: e.message }));

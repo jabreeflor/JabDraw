@@ -1,0 +1,167 @@
+// Agent sessions and their conversation threads. The "agents" here are
+// tests/fixtures/fake-agent.mjs, launched by jdraw the way it launches Claude, Codex and Pi.
+import { test, expect } from '@playwright/test';
+import { newBoard, open, elements, waitForElements, agentAdd, session } from './helpers.mjs';
+
+async function start(request, board, agent, prompt, targets = []) {
+  const r = await request.post(`/api/tasks?board=${board}`, { data: { agent, prompt, targets } });
+  expect(r.ok(), await r.text()).toBeTruthy();
+  return r.json();
+}
+const status = async (request, board, id) => (await session(request, board, id))?.status;
+const thread = (page) => page.locator('#threadMsgs');
+const agentSaid = (page) => page.locator('#threadMsgs .msg.ai:not(.typing) .bubble');
+
+test.afterEach(async ({ request }, info) => {
+  // Stop anything a test left running.
+  const board = info.annotations.find((a) => a.type === 'board')?.description;
+  if (!board) return;
+  for (const t of await session(request, board)) if (['queued', 'running', 'waiting'].includes(t.status)) await request.post(`/api/tasks/${t.id}/cancel?board=${board}`);
+});
+function boardFor(info) { const b = newBoard(info); info.annotations.push({ type: 'board', description: b }); return b; }
+
+test.describe('threads', () => {
+  test('tagging an agent from the canvas starts a session you can watch', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Dock idea' }], 'you');
+    await open(page, board);
+    await page.locator(`[data-id="${target.id}"]`).click();
+    await page.keyboard.press('Shift+Digit2'); // @
+    await expect(page.locator('#tagDialog')).toBeVisible();
+    await expect(page.locator('#tagTargets')).toContainText('Dock idea');
+    await page.locator('.tagagent', { hasText: 'claude' }).click();
+    await page.locator('#tagPrompt').fill('Add a note next to this');
+    await page.locator('#tagSend').click();
+
+    // The thread opens, the tagged note glows and shows who is on it.
+    await expect(page.locator('#threadWho')).toContainText('claude #1');
+    await expect(page.locator(`[data-id="${target.id}"]`)).toHaveClass(/working/);
+    await expect(page.locator(`[data-id="${target.id}"] .taskpill`)).toContainText('claude #1 · working');
+    await expect(page.locator('.agents .agent', { hasText: 'claude' })).toContainText('1 session');
+    await expect(thread(page).locator('.typing')).toBeVisible();
+
+    // The agent's work lands on the canvas and its final message in the thread.
+    const notes = await waitForElements(request, board, 'note', 2);
+    expect(notes.find((n) => n.text === 'fake note').author).toBe('claude');
+    await expect(agentSaid(page).last()).toContainText('Added fake note');
+    await expect(page.locator('#threadWho .status')).toHaveText('done');
+    await expect(page.locator(`[data-id="${target.id}"]`)).not.toHaveClass(/working/, { timeout: 12_000 });
+  });
+
+  test('an agent can stop and ask; you answer from the pill', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'pick a colour' }], 'you');
+    await open(page, board);
+    const s = await start(request, board, 'codex', 'ASK me which colour', [target.id]);
+    const pill = page.locator(`[data-id="${target.id}"] .taskpill`);
+    await expect(pill).toContainText('codex #1 · needs you');
+    await expect(page.locator('#taskCount')).toHaveClass(/alert/);
+    await pill.click();
+    await expect(agentSaid(page).last()).toHaveText('Which colour?');
+    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Answer codex #1/);
+    await page.locator('#threadInput').fill('teal');
+    await page.keyboard.press('Enter');
+
+    await expect.poll(async () => (await elements(request, board, 'note')).find((n) => n.text === 'asked note')?.color).toBe('teal');
+    await expect(agentSaid(page).last()).toHaveText('Made it teal');
+    await expect.poll(() => status(request, board, s.id)).toBe('done');
+  });
+
+  test('a message sent while the agent works reaches it mid-run', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    const s = await start(request, board, 'pi', 'SLOW job');
+    await page.locator('#feedBtn').click();
+    await page.locator('#taskList li', { hasText: 'pi #1' }).click();
+    await expect(agentSaid(page).first()).toHaveText('working on it');
+    await page.locator('#threadInput').fill('use blue instead');
+    await page.keyboard.press('Enter');
+    await expect(agentSaid(page).filter({ hasText: 'heard:' })).toHaveText('heard: use blue instead');
+    await expect.poll(() => status(request, board, s.id)).toBe('done');
+    expect((await session(request, board, s.id)).runs).toBe(1); // same run, not a restart
+  });
+
+  test('replying to a finished session resumes the same harness session', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    const s = await start(request, board, 'claude', 'Add a note');
+    await expect.poll(() => status(request, board, s.id)).toBe('done');
+    const first = await session(request, board, s.id);
+    expect(first.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+
+    await page.locator('#feedBtn').click();
+    await page.locator('#taskList li', { hasText: 'claude #1' }).click();
+    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Reply to continue claude #1/);
+    await page.locator('#threadInput').fill('one more thing');
+    await page.keyboard.press('Enter');
+    await expect(agentSaid(page).last()).toHaveText(`resumed ${first.sessionId}: one more thing`);
+    const after = await session(request, board, s.id);
+    expect(after.runs).toBe(2);
+    expect(after.sessionId).toBe(first.sessionId);
+  });
+
+  test('the tag dialog can continue an existing session instead of starting one', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    const s = await start(request, board, 'claude', 'Add a note');
+    await expect.poll(() => status(request, board, s.id)).toBe('done');
+    await page.keyboard.press('Shift+Digit2');
+    await page.locator('.tagagent', { hasText: 'claude' }).click();
+    await page.locator('#tagSession').selectOption(s.id);
+    await page.locator('#tagPrompt').fill('and make it bigger');
+    await page.locator('#tagSend').click();
+    await expect(agentSaid(page).last()).toContainText('resumed');
+    expect((await session(request, board)).length).toBe(1); // no new session
+  });
+
+  test('a harness runs several sessions at once, up to the limit, and queues the rest', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    const ids = [];
+    for (let i = 0; i < 4; i++) ids.push((await start(request, board, 'claude', `HANG ${i}`)).id);
+    await expect.poll(async () => (await session(request, board)).filter((t) => t.status === 'running').length).toBe(3);
+    expect((await session(request, board)).filter((t) => t.status === 'queued').length).toBe(1);
+    await expect(page.locator('.agents .agent', { hasText: 'claude' })).toContainText('4 sessions');
+    expect((await session(request, board)).map((t) => t.n).sort()).toEqual([1, 2, 3, 4]);
+
+    // Stopping one lets the queued one start.
+    const running = (await session(request, board)).find((t) => t.status === 'running');
+    await page.locator('#feedBtn').click();
+    await page.locator('#taskList li', { hasText: `claude #${running.n}` }).click();
+    await page.locator('#threadStop').click();
+    await expect(page.locator('#threadWho .status')).toHaveText('stopped');
+    await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('Stopped by you');
+    await expect.poll(async () => (await session(request, board)).filter((t) => t.status === 'running').length).toBe(3);
+    expect((await session(request, board)).filter((t) => t.status === 'queued').length).toBe(0);
+  });
+
+  test('writing @pi in a note starts a session on that note', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('n');
+    await page.mouse.click(500, 300);
+    await page.keyboard.type('@pi tidy this up');
+    await page.mouse.click(1200, 800);
+    const [note] = await waitForElements(request, board, 'note');
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const [s] = await session(request, board);
+    expect(s.agent).toBe('pi');
+    expect(s.targets).toEqual([note.id]);
+    expect(s.messages[0].text).toBe('@pi tidy this up');
+  });
+
+  test('a failed run says why, and sessions can be deleted', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    const s = await start(request, board, 'codex', 'FAIL please');
+    await expect.poll(() => status(request, board, s.id)).toBe('failed');
+    await page.locator('#feedBtn').click();
+    await page.locator('#taskList li', { hasText: 'codex #1' }).click();
+    await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('exited with code 3');
+    await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('something broke');
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#threadDelete').click();
+    await expect(page.locator('#feedMain')).toBeVisible();
+    await expect.poll(async () => (await session(request, board)).length).toBe(0);
+  });
+});

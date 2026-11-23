@@ -4,7 +4,9 @@
   "private": true,
   "description": "An infinite canvas you share with your coding agents: Claude Code, Codex, Pi or any MCP/CLI harness.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "bin": {
     "jdraw": "bin/jdraw.mjs",
     "jdraw-mcp": "bin/jdraw-mcp.mjs"
@@ -12,6 +14,12 @@
   "scripts": {
     "start": "node server.mjs",
     "dev": "node --watch server.mjs",
-    "connect": "node bin/connect.mjs"
+    "connect": "node bin/connect.mjs",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "test:report": "playwright show-report test-results/report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
   }
 }

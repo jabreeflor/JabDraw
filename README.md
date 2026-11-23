@@ -10,7 +10,7 @@ It doesn't depend on any one harness. Agents reach it three ways, all backed by 
 | **MCP (HTTP)** `http://localhost:4747/mcp` | Harnesses that prefer a URL. Needs the server running. |
 | **CLI** `bin/jdraw.mjs` | Any agent with a shell, no MCP needed. |
 
-No dependencies: Node 20+ only, no build step.
+No runtime dependencies: Node 20+ only, no build step. (Playwright is a dev dependency, for the tests.)
 
 ## Start
 
@@ -143,6 +143,26 @@ bin/jdraw.mjs help
 
 Moving a frame moves everything inside it. Drag on a frame's empty body to marquee-select inside it; drag its title to move it. **Copy ref** in the selection bar copies a line like `look at: f1 (frame "Dock v1")` to paste into any agent.
 
+## Testing
+
+End-to-end tests drive the real app in Chromium with Playwright:
+
+```bash
+npm install && npx playwright install chromium   # once
+npm test                                         # headless, ~10s
+npm run test:ui                                  # watch them run
+npm run test:report                              # last run's report, with traces of failures
+```
+
+| Suite | Covers |
+| --- | --- |
+| `drawing` | notes, shapes, resize, move + undo/redo, arrows attaching to shapes, marquee + delete, pen, frames carrying children, double-click editing, two tabs in sync, agent edits glowing |
+| `pasting` | text → note, links → embeds (YouTube/Vimeo/Loom converted), video links, HTML → running artifact, image and video files, drop to place, copy/paste of elements, pasting while editing |
+| `artifacts` | multi-file apps (css, ES modules, localStorage), state kept when moved, errors reported to agents and cleared on fix, own origin (can't touch the canvas), folders without path escapes, header rename/open/reload, when artifacts take the mouse, pinch-zoom over them, video playback |
+| `threads` | tagging from the canvas, the working glow and pills, ask-and-answer from the pill, messages reaching a running agent, resuming a finished session, continuing from the tag dialog, parallel sessions and the queue, stopping, `@mentions`, failures, deleting |
+
+The tests run their own jdraw on ports 4790/4791 with throwaway data (`.e2e-data`), so they never touch your boards. Agent sessions use `tests/fixtures/fake-agent.mjs`, a scripted stand-in that jdraw launches exactly like Claude, Codex or Pi (via `tests/fixtures/jdraw.config.json`), so they cost no tokens and run in seconds. They don't check that the real CLIs still accept jdraw's flags; after updating a harness, tag it once on a scratch board.
+
 ## Layout
 
 ```
@@ -158,8 +178,9 @@ bin/jdraw.mjs       CLI
 bin/jdraw-mcp.mjs   stdio MCP bridge
 bin/connect.mjs     registers jdraw with Claude Code, Codex and Pi
 public/             the canvas UI (vanilla JS); icons/ has the harness logos
+tests/e2e/          Playwright tests; tests/fixtures/ has the fake agent and media
 ```
 
-Env: `JDRAW_PORT` (default 4747), `JDRAW_ARTIFACT_PORT` (default port + 1), `JDRAW_DATA` (default `~/.jdraw`), `JDRAW_BOARD` (default board), `JDRAW_WORKDIR` (fallback project folder), `JDRAW_URL` / `JDRAW_AGENT` / `JDRAW_TASK` (CLI and bridge). Both servers listen only on 127.0.0.1, and the canvas API refuses writes from other web origins.
+Env: `JDRAW_PORT` (default 4747), `JDRAW_CONFIG` (harness config file), `JDRAW_ARTIFACT_PORT` (default port + 1), `JDRAW_DATA` (default `~/.jdraw`), `JDRAW_BOARD` (default board), `JDRAW_WORKDIR` (fallback project folder), `JDRAW_URL` / `JDRAW_AGENT` / `JDRAW_TASK` (CLI and bridge). Both servers listen only on 127.0.0.1, and the canvas API refuses writes from other web origins.
 
 The Claude and Codex marks in `public/icons` are their makers' trademarks, used to label those harnesses; Pi's logo is from pi.dev.
