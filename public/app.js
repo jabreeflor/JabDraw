@@ -1169,14 +1169,14 @@ function renderThread(scroll) {
   box.innerHTML = '';
   for (const m of t.messages) {
     const li = document.createElement('li');
-    const who = m.from === 'you' ? 'you' : m.from === 'system' ? 'system' : 'agent';
+    const who = m.from === 'you' ? 'you' : m.from === 'system' ? 'system' : 'ai';
     li.className = `msg ${who}${m.final ? ' final' : ''}`;
-    li.innerHTML = who === 'agent'
+    li.innerHTML = who === 'ai'
       ? `${avatar(m.from)}<div class="bubble">${md(m.text)}</div>`
       : `<div class="bubble">${md(m.text)}</div>${who === 'you' && m.delivered === false && ACTIVE.includes(t.status) ? '<small class="pending">sending on its next step…</small>' : ''}`;
     box.append(li);
   }
-  if (ACTIVE.includes(t.status) && t.status !== 'waiting') box.insertAdjacentHTML('beforeend', `<li class="msg agent typing">${avatar(t.agent)}<div class="bubble"><i></i><i></i><i></i></div></li>`);
+  if (ACTIVE.includes(t.status) && t.status !== 'waiting') box.insertAdjacentHTML('beforeend', `<li class="msg ai typing">${avatar(t.agent)}<div class="bubble"><i></i><i></i><i></i></div></li>`);
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
   $('#threadInput').placeholder = t.status === 'waiting' ? `Answer ${sessionName(t)}…`
     : ACTIVE.includes(t.status) ? `Message ${sessionName(t)} while it works…`
