@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { newBoard, open, agentAdd, agentTool } from './helpers.mjs';
+import { newBoard, open, agentAdd, agentTool, docLines } from './helpers.mjs';
 
 // A small board with a bit of everything, made by three different authors.
 async function seed(request, board) {
@@ -19,7 +19,8 @@ async function seed(request, board) {
   return { frame, mine, claudes, codexes };
 }
 
-const rows = (page) => page.locator('#sbOutline li');
+const rows = (page) => page.locator('#sbOutline .dl');
+const expectDoc = (page, lines) => expect.poll(() => docLines(page)).toEqual(lines);
 const chip = (page, key) => page.locator(`#sbFilters [data-f="${key}"]`);
 
 test.describe('sidebar filters', () => {
@@ -43,27 +44,28 @@ test.describe('sidebar filters', () => {
     await chip(page, 'type:notes').click();
     await expect(chip(page, 'type:notes')).toHaveAttribute('aria-pressed', 'true');
     // The frame stays as dimmed context above the note inside it.
-    await expect(rows(page)).toHaveText(['Checkout1', 'Pay button', 'Claude idea']);
-    await expect(page.locator('#sbOutline li.ctx')).toHaveText('Checkout1');
+    await expectDoc(page, ['~Checkout', 'Pay button', 'Claude idea']);
+    await expect(page.locator('#sbOutline .dl.ctx')).toHaveCount(1);
+    await expect(page.locator('#sbOutline .dl.ctx b')).toHaveText('Checkout');
     await expect(page.locator('#sbFilter')).toHaveValue('');
     await expect(page.locator('#sbFiltersN')).toHaveText('1');
     await expect(page.locator('#sbShown')).toHaveText('2 of 6 shown');
 
     await chip(page, 'type:shapes').click();
-    await expect(rows(page)).toHaveText(['Checkout1', 'Pay button', 'Cart box', 'Claude idea']);
+    await expectDoc(page, ['~Checkout', 'Pay button', 'Cart box', 'Claude idea']);
     await expect(page.locator('#sbFiltersN')).toHaveText('2');
   });
 
-  test('Lines reveals arrows that are normally hidden from the outline', async ({ page, request }, info) => {
+  test('Lines reveals unlabelled arrows, normally left out of the doc, as A → B lines', async ({ page, request }, info) => {
     const board = newBoard(info);
     const { codexes } = await seed(request, board);
     await open(page, board, { sidebar: true });
-    await expect(page.locator(`#sbOutline li[data-id="${codexes[1].id}"]`)).toHaveCount(0);
+    await expect(page.locator(`#sbOutline .dl[data-id="${codexes[1].id}"]`)).toHaveCount(0);
     await page.click('#sbFiltersBtn');
     await chip(page, 'type:lines').click();
-    await expect(rows(page)).toHaveText(['Arrow']);
-    await page.click(`#sbOutline li[data-id="${codexes[1].id}"]`);
-    await expect(page.locator(`#sbOutline li[data-id="${codexes[1].id}"]`)).toHaveClass(/sel/);
+    await expectDoc(page, ['Cart box → Claude idea']);
+    await page.click(`#sbOutline .dl[data-id="${codexes[1].id}"]`);
+    await expect(page.locator(`#sbOutline .dl[data-id="${codexes[1].id}"]`)).toHaveClass(/sel/);
   });
 
   test('author chips filter by who made it, and AND with type and text', async ({ page, request }, info) => {
@@ -78,17 +80,17 @@ test.describe('sidebar filters', () => {
     await expect(chip(page, 'author:claude').locator('.av-claude')).toBeVisible();
 
     await chip(page, 'author:claude').click();
-    await expect(rows(page)).toHaveText(['Claude idea', 'Claude heading']);
+    await expectDoc(page, ['Claude idea', 'Claude heading']);
 
     await chip(page, 'type:notes').click();
-    await expect(rows(page)).toHaveText(['Claude idea']);
+    await expectDoc(page, ['Claude idea']);
 
     await chip(page, 'author:codex').click();
     await chip(page, 'type:notes').click();
-    await expect(rows(page)).toHaveText(['Codex demo', 'Claude idea', 'Claude heading']);
+    await expectDoc(page, ['Codex demo', 'Claude idea', 'Claude heading']);
 
     await page.fill('#sbFilter', 'heading');
-    await expect(rows(page)).toHaveText(['Claude heading']);
+    await expectDoc(page, ['Claude heading']);
     await expect(page.locator('#sbShown')).toHaveText('1 of 6 shown');
   });
 
@@ -98,19 +100,19 @@ test.describe('sidebar filters', () => {
     await open(page, board, { sidebar: true });
     await page.click('#sbFiltersBtn');
 
-    await page.click(`#sbOutline li[data-id="${mine[1].id}"]`);
+    await page.click(`#sbOutline .dl[data-id="${mine[1].id}"]`);
     await chip(page, 'sel').click();
-    await expect(rows(page)).toHaveText(['Cart box']);
+    await expectDoc(page, ['Cart box']);
     await expect(chip(page, 'sel')).toContainText('Selected1');
     await chip(page, 'sel').click();
 
     // Agent edits: what agents made or changed recently, not what you made.
     await chip(page, 'recent').click();
-    await expect(rows(page)).toHaveText(['Codex demo', 'Claude idea', 'Claude heading']);
+    await expectDoc(page, ['Codex demo', 'Claude idea', 'Claude heading']);
     // An agent changing your box puts it on the list; you editing an agent's note takes it off.
     await agentTool(request, 'canvas_update', { board, updates: [{ id: mine[1].id, color: 'blue' }] }, 'claude');
     await agentTool(request, 'canvas_update', { board, updates: [{ id: claudes[0].id, text: 'My idea now' }] }, 'you');
-    await expect(rows(page)).toHaveText(['Cart box', 'Codex demo', 'Claude heading']);
+    await expectDoc(page, ['Cart box', 'Codex demo', 'Claude heading']);
     await expect(chip(page, 'recent')).toContainText('Agent edits3');
   });
 
@@ -123,7 +125,8 @@ test.describe('sidebar filters', () => {
 
     await chip(page, 'author:codex').click();
     await page.fill('#sbFilter', 'zzz');
-    await expect(rows(page)).toHaveText(['Nothing matches these filters.']);
+    await expect(rows(page)).toHaveCount(0);
+    await expect(page.locator('#sbOutline .empty')).toHaveText('Nothing matches these filters.');
     // Tucked away, the status line still says which filters are on.
     await page.click('#sbFiltersBtn');
     await expect(page.locator('#sbShown')).toHaveText('0 of 6 · codex');
@@ -139,13 +142,13 @@ test.describe('sidebar filters', () => {
     await page.click('#sbFiltersBtn');
     await page.fill('#sbFilter', 'pay');
     await page.reload();
-    await expect(page.locator('#sbConn.ok')).toBeVisible();
+    await expect(page.locator('#conn.ok')).toBeVisible();
     await expect(page.locator('#sbFilters')).toBeHidden();
     await expect(page.locator('#sbFilter')).toHaveValue('');
     await expect(page.locator('#sbFiltersN')).toHaveText('1');
     await page.click('#sbFiltersBtn');
     await expect(chip(page, 'type:notes')).toHaveAttribute('aria-pressed', 'true');
-    await expect(rows(page)).toHaveText(['Checkout1', 'Pay button', 'Claude idea']);
+    await expectDoc(page, ['~Checkout', 'Pay button', 'Claude idea']);
 
     // The status line's Clear resets them.
     await page.click('#sbClear');
@@ -153,9 +156,11 @@ test.describe('sidebar filters', () => {
     await chip(page, 'type:notes').click();
 
     // Another board has its own filters.
+    await page.click('#rail [data-section="boards"]');
     await page.click(`#sbBoards li[data-board="${other}"]`);
     await expect(page).toHaveURL(new RegExp(`board=${other}$`));
-    await expect(rows(page)).toHaveText(['other board note']);
+    await page.click('#rail [data-section="layers"]');
+    await expectDoc(page, ['other board note']);
     await expect(page.locator('#sbFilters')).toBeHidden();
     await expect(page.locator('#sbFiltersN')).toHaveText('');
   });

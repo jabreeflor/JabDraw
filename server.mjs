@@ -21,7 +21,7 @@ const ARTIFACT_PORT = Number(process.env.JDRAW_ARTIFACT_PORT || PORT + 1);
 const store = new Store(DATA_DIR);
 const PUBLIC = join(ROOT, 'public');
 const dispatcher = new Dispatcher(store, PORT);
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.json': 'application/json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 
 // ---- helpers ------------------------------------------------------------------
 function send(res, status, body, headers = {}) {
