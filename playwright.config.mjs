@@ -2,7 +2,7 @@
 // whose "agents" are the scripted fake in tests/fixtures, so no tokens are spent.
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4790;
+const PORT = Number(process.env.JDRAW_TEST_PORT || 4790);
 export default defineConfig({
   testDir: 'tests/e2e',
   timeout: 45_000,

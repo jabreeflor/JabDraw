@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { newBoard, open, elements, waitForElements, agentAdd, centerOf, paste } from './helpers.mjs';
+import { newBoard, open, elements, waitForElements, agentAdd, centerOf, paste, BASE } from './helpers.mjs';
 
 const fixture = (name, type) => ({ name, type, b64: readFileSync(new URL(`../fixtures/${name}`, import.meta.url)).toString('base64') });
 
@@ -17,9 +17,9 @@ test.describe('pasting', () => {
   test('a link becomes a live embed', async ({ page, request }, info) => {
     const board = newBoard(info);
     await open(page, board);
-    await paste(page, { text: 'http://localhost:4790/api/boards' });
+    await paste(page, { text: `${BASE}/api/boards` });
     const [embed] = await waitForElements(request, board, 'embed');
-    expect(embed.url).toBe('http://localhost:4790/api/boards');
+    expect(embed.url).toBe(`${BASE}/api/boards`);
     await expect(page.locator(`[data-id="${embed.id}"] iframe`)).toHaveAttribute('src', embed.url);
     await expect(page.frameLocator(`[data-id="${embed.id}"] iframe`).locator('body')).toContainText('boards');
   });

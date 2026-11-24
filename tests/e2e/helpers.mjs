@@ -1,16 +1,25 @@
 // Shared helpers: each test gets its own board so tests never see each other's work.
 import { expect } from '@playwright/test';
 
-export const ARTIFACT_ORIGIN = 'http://localhost:4791';
+export const TEST_PORT = Number(process.env.JDRAW_TEST_PORT || 4790);
+export const BASE = `http://localhost:${TEST_PORT}`;
+export const ARTIFACT_ORIGIN = `http://localhost:${TEST_PORT + 1}`;
 
 export function newBoard(testInfo) {
   return `t${testInfo.workerIndex}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** Opens the canvas on a board and waits for it to be live. */
-export async function open(page, board) {
+/** Opens the canvas on a board and waits for it to be live. The sidebar starts
+ *  closed so canvas tests have the whole viewport; pass { sidebar: true } to open it. */
+export async function open(page, board, { sidebar = false } = {}) {
+  // Seed the sidebar state once per page, so reloads keep whatever the test changed.
+  await page.addInitScript((v) => {
+    if (sessionStorage.getItem('jdraw:test-seeded')) return;
+    sessionStorage.setItem('jdraw:test-seeded', '1');
+    localStorage.setItem('jdraw:sidebar', v);
+  }, sidebar ? '1' : '0');
   await page.goto(`/?board=${board}`);
-  await expect(page.locator('#conn.ok')).toBeVisible();
+  await expect(page.locator(sidebar ? '#sbConn.ok' : '#conn.ok')).toBeVisible();
 }
 
 export async function state(request, board) {

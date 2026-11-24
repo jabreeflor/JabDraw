@@ -75,10 +75,14 @@ function zoomAt(sx, sy, factor) {
   applyCam();
 }
 function fitTo(rect, maxZoom = 1, animate = true) {
-  if (!rect) { S.cam = { x: innerWidth / 2, y: innerHeight / 2, z: 1 }; return applyCam(); }
-  const vw = innerWidth || 1280, vh = (innerHeight || 800) - 80, pad = Math.min(120, vw / 8);
+  const inset = sidebarInset();
+  if (!rect) { S.cam = { x: inset + (innerWidth - inset) / 2, y: innerHeight / 2, z: 1 }; return applyCam(); }
+  const vw = (innerWidth || 1280) - inset, vh = (innerHeight || 800) - 80, pad = Math.min(120, vw / 8);
   const z = Math.max(0.05, Math.min(maxZoom, (vw - pad * 2) / Math.max(rect.w, 1), (vh - pad * 2) / Math.max(rect.h, 1)));
-  const target = { z, x: vw / 2 - (rect.x + rect.w / 2) * z, y: 40 + vh / 2 - (rect.y + rect.h / 2) * z };
+  const target = { z, x: inset + vw / 2 - (rect.x + rect.w / 2) * z, y: 40 + vh / 2 - (rect.y + rect.h / 2) * z };
+  animateCam(target, animate);
+}
+function animateCam(target, animate = true) {
   if (!animate) { S.cam = target; return applyCam(); }
   const from = { ...S.cam }, t0 = performance.now();
   const step = (t) => {
@@ -257,6 +261,7 @@ function renderLines() {
 }
 
 function renderSelection() {
+  queueOutline();
   overlay.innerHTML = '';
   const sel = [...S.selection].map((id) => S.elements.get(id)).filter(Boolean);
   for (const el of sel) {
@@ -413,8 +418,8 @@ async function loadState() {
 
 function connect() {
   const es = new EventSource(`/api/events?board=${BOARD}`);
-  es.onopen = () => $('#conn').classList.add('ok');
-  es.onerror = () => $('#conn').classList.remove('ok');
+  es.onopen = () => { $('#conn').classList.add('ok'); $('#sbConn').classList.add('ok'); };
+  es.onerror = () => { $('#conn').classList.remove('ok'); $('#sbConn').classList.remove('ok'); };
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === 'hello') { if (ev.version !== S.version) loadState(); }
@@ -462,11 +467,230 @@ function renderBoards(boards = []) {
   const sel = $('#boardPicker');
   const names = [...new Set([...boards, BOARD])].sort();
   sel.innerHTML = names.map((b) => `<option ${b === BOARD ? 'selected' : ''}>${b}</option>`).join('') + '<option value="__new">+ New board…</option>';
+  S.boards = names;
+  renderSidebarBoards();
 }
 $('#boardPicker').onchange = (e) => {
-  let v = e.target.value;
-  if (v === '__new') { v = prompt('Board name (letters, numbers, - and _)'); if (!v) return renderBoards(); }
-  location.search = `?board=${encodeURIComponent(v)}`;
+  const v = e.target.value;
+  if (v === '__new') { renderBoards(S.boards); setSidebar(true); return newBoardField(); }
+  openBoard(v);
+};
+const openBoard = (name) => { if (name !== BOARD) location.search = `?board=${encodeURIComponent(name)}`; };
+
+// ---------------------------------------------------------------------------- sidebar
+// Collapsible left panel: boards, and an outline of what's on this board.
+// It floats over the canvas; opening/closing pans the camera by its width so
+// what you were looking at doesn't slide under it.
+const SB_KEY = 'jdraw:sidebar';
+const sidebarWide = () => innerWidth > 760;
+function sidebarInset() {
+  if (!document.body.classList.contains('sb-open') || !sidebarWide()) return 0;
+  return $('#sidebar').offsetWidth + 20;
+}
+function setSidebar(open, animate = true) {
+  const before = sidebarInset();
+  document.body.classList.toggle('sb-open', open);
+  localStorage.setItem(SB_KEY, open ? '1' : '0');
+  const dx = sidebarInset() - before;
+  if (dx) animateCam({ ...S.cam, x: S.cam.x + dx }, animate);
+  if (open) queueOutline();
+}
+const toggleSidebar = () => setSidebar(!document.body.classList.contains('sb-open'));
+$('#sidebarOpen').onclick = () => setSidebar(true);
+$('#sidebarClose').onclick = () => setSidebar(false);
+{
+  const saved = localStorage.getItem(SB_KEY);
+  document.body.classList.toggle('sb-open', saved ? saved === '1' : sidebarWide());
+}
+
+function renderSidebarBoards() {
+  const list = $('#sbBoards');
+  const icon = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>';
+  list.innerHTML = (S.boards || []).map((b) => `<li data-board="${esc(b)}" class="${b === BOARD ? 'on' : ''}" title="${esc(b)}">${icon}<span class="lbl">${esc(b)}</span></li>`).join('');
+}
+$('#sbBoards').onclick = (e) => { const li = e.target.closest('li[data-board]'); if (li) openBoard(li.dataset.board); };
+function newBoardField() {
+  const list = $('#sbBoards');
+  if (list.querySelector('.newboard')) return list.querySelector('input').focus();
+  const li = document.createElement('li');
+  li.className = 'newboard';
+  li.innerHTML = '<input class="sb-filter" placeholder="board-name" maxlength="64" spellcheck="false" autocomplete="off" style="flex:1;margin:0">';
+  list.append(li);
+  const input = li.querySelector('input');
+  const done = () => li.remove();
+  input.onkeydown = (e) => {
+    if (e.key === 'Escape') return done();
+    if (e.key !== 'Enter') return;
+    const v = input.value.trim().replace(/\s+/g, '-');
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(v)) { input.setCustomValidity('x'); input.style.borderColor = '#c33'; toast('Board names use letters, numbers, - and _'); return; }
+    openBoard(v);
+  };
+  input.onblur = () => setTimeout(done, 150);
+  input.focus();
+}
+$('#sbNewBoard').onclick = newBoardField;
+
+const TYPE_ICON = {
+  note: '<path d="M4 4h16v10l-6 6H4z M14 20v-6h6"/>',
+  text: '<path d="M5 5h14M12 5v14"/>',
+  rect: '<rect x="4" y="6" width="16" height="12" rx="2"/>',
+  ellipse: '<ellipse cx="12" cy="12" rx="8" ry="7"/>',
+  frame: '<path d="M7 3v18M17 3v18M3 7h18M3 17h18"/>',
+  arrow: '<path d="M5 19L19 5M10 5h9v9"/>',
+  draw: '<path d="M4 20c4-1 6-6 9-9l3-3 2 2-3 3c-3 3-8 5-11 7z"/>',
+  html: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/>',
+  embed: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M20 16l-5-5-8 8"/>',
+  video: '<rect x="3.5" y="6" width="13" height="12" rx="2"/><path d="M16.5 10.5l4-2.5v8l-4-2.5"/>',
+  audio: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+};
+const TYPE_NAME = { note: 'Note', text: 'Text', rect: 'Rectangle', ellipse: 'Ellipse', frame: 'Frame', arrow: 'Arrow', draw: 'Drawing', html: 'Artifact', embed: 'Web page', image: 'Image', video: 'Video', audio: 'Audio' };
+const outlineLabel = (el) => (el.text || '').replace(/\s+/g, ' ').trim() || TYPE_NAME[el.type] || el.type;
+
+// Outline filters: type groups and authors (chips, OR within a group, none on = all),
+// plus "Selected" and "Agent edits" toggles. Groups combine with each other and with
+// the text filter (AND). Chip state is remembered per board.
+const TYPE_GROUPS = [
+  ['notes', 'Notes', ['note']],
+  ['text', 'Text', ['text']],
+  ['shapes', 'Shapes', ['rect', 'ellipse']],
+  ['frames', 'Frames', ['frame']],
+  ['artifacts', 'Artifacts', ['html', 'embed']],
+  ['media', 'Media', ['image', 'video', 'audio']],
+  ['lines', 'Lines', ['arrow', 'draw']],
+];
+const GROUP_OF = Object.fromEntries(TYPE_GROUPS.flatMap(([k, , types]) => types.map((t) => [t, k])));
+const GROUP_ICON = { notes: 'note', text: 'text', shapes: 'rect', frames: 'frame', artifacts: 'html', media: 'image', lines: 'arrow' };
+const RECENT_MS = 30 * 60000;
+const SBF_KEY = `jdraw:sbfilters:${BOARD}`;
+const SBF = (() => {
+  const d = { types: [], authors: [], sel: false, recent: false, open: false };
+  try { const s = JSON.parse(localStorage.getItem(SBF_KEY)); if (s) return { ...d, ...s, types: [...(s.types || [])], authors: [...(s.authors || [])] }; } catch {}
+  return d;
+})();
+const saveSBF = () => localStorage.setItem(SBF_KEY, JSON.stringify(SBF));
+const activeFilterCount = () => SBF.types.length + SBF.authors.length + SBF.sel + SBF.recent;
+// Last changed by an agent recently, or an agent is working on it right now.
+const agentEdited = (e, working) => working.has(e.id) || ((e.editedBy || e.author) !== 'you' && Date.now() - (e.updatedAt || e.createdAt || 0) < RECENT_MS);
+
+let outlineTimer, outlineSig = '';
+function queueOutline() {
+  if (outlineTimer) return;
+  outlineTimer = setTimeout(() => { outlineTimer = null; renderOutline(); }, 120);
+}
+// Type counts cover everything (so "Lines" counts every arrow); the rest count what can be listed.
+function renderFilterChips(all, els, working) {
+  const typeN = {}, authorN = {};
+  for (const e of all) { const g = GROUP_OF[e.type]; if (g) typeN[g] = (typeN[g] || 0) + 1; }
+  for (const e of els) { const a = e.author || 'agent'; authorN[a] = (authorN[a] || 0) + 1; }
+  const chip = (key, on, inner, n, title) =>
+    `<button class="sb-chip${on ? ' on' : ''}" data-f="${esc(key)}" aria-pressed="${on}" title="${esc(title)}">${inner}<span class="n">${n}</span></button>`;
+  // Only what is on the board, plus anything still switched on so it can be switched off.
+  const types = TYPE_GROUPS.filter(([k]) => typeN[k] || SBF.types.includes(k)).map(([k, name]) =>
+    chip(`type:${k}`, SBF.types.includes(k), `<svg viewBox="0 0 24 24">${TYPE_ICON[GROUP_ICON[k]]}</svg>${name}`, typeN[k] || 0, name));
+  const names = [...new Set([...Object.keys(authorN), ...SBF.authors])]
+    .sort((a, b) => (b === 'you') - (a === 'you') || (authorN[b] || 0) - (authorN[a] || 0) || a.localeCompare(b));
+  const authors = names.map((a) => chip(`author:${a}`, SBF.authors.includes(a), `${avatar(a)}<span class="nm">${a === 'you' ? 'You' : esc(a)}</span>`, authorN[a] || 0, a === 'you' ? 'Made by you' : `Made by ${a}`));
+  const nSel = els.filter((e) => S.selection.has(e.id)).length;
+  const nRecent = els.filter((e) => agentEdited(e, working)).length;
+  const quick = [
+    chip('sel', SBF.sel, 'Selected', nSel, 'Only what is selected on the canvas'),
+    chip('recent', SBF.recent, '<i class="pulse"></i>Agent edits', nRecent, 'Changed by an agent in the last 30 minutes, or being worked on now'),
+  ];
+  const row = (label, chips) => chips.length ? `<div class="sb-frow" role="group" aria-label="${label}"><span class="sb-flabel">${label}</span>${chips.join('')}</div>` : '';
+  $('#sbFilters').innerHTML = row('Type', types) + row('By', authors) + row('Show', quick);
+}
+function renderOutline() {
+  if (!document.body.classList.contains('sb-open')) return;
+  const q = $('#sbFilter').value.trim().toLowerCase();
+  const all = [...S.elements.values()];
+  // Arrows and unlabelled drawings are noise in a list, unless "Lines" is switched on.
+  const showLines = SBF.types.includes('lines');
+  const els = all.filter((e) => !(e.type === 'arrow' || e.type === 'draw') || e.text || showLines);
+  const working = SBF.recent || SBF.open ? workingMap() : new Map();
+  const minute = SBF.recent || SBF.open ? Math.floor(Date.now() / 60000) : 0;
+  const sig = `${q}|${JSON.stringify(SBF)}|${minute}|${[...working.keys()].join(',')}|${[...S.selection].join(',')}|${all.map((e) => `${e.id}:${e.type}:${e.author || ''}:${e.editedBy || ''}:${e.updatedAt || 0}:${e.color || ''}:${e.text || ''}:${e.x | 0},${e.y | 0},${e.w | 0},${e.h | 0}`).join(';')}`;
+  if (sig === outlineSig) return;
+  outlineSig = sig;
+  const nActive = activeFilterCount();
+  $('#sbFiltersN').textContent = nActive || '';
+  $('#sbFiltersBtn').classList.toggle('on', !!nActive);
+  $('#sbFiltersBtn').setAttribute('aria-expanded', String(SBF.open));
+  $('#sbFilters').hidden = !SBF.open;
+  if (SBF.open) renderFilterChips(all, els, working);
+  const byPos = (a, b) => (a.y - b.y) || (a.x - b.x);
+  // Nest by geometry: the server stores absolute positions, so an element
+  // belongs to the smallest frame that fully contains it.
+  const frames = els.filter((e) => e.type === 'frame');
+  const owner = new Map();
+  for (const e of els) {
+    if (e.type === 'frame') continue;
+    const r = rectOf(e); if (!r) continue;
+    let best = null;
+    for (const f of frames) if (contains(f, r) && (!best || f.w * f.h < best.w * best.h)) best = f;
+    if (best) owner.set(e.id, best.id);
+  }
+  const kids = new Map();
+  for (const [id, f] of owner) (kids.get(f) || kids.set(f, []).get(f)).push(S.elements.get(id));
+  const roots = els.filter((e) => !owner.has(e.id))
+    .sort((a, b) => ((b.type === 'frame') - (a.type === 'frame')) || byPos(a, b));
+  const textMatch = (e) => !q || outlineLabel(e).toLowerCase().includes(q) || (TYPE_NAME[e.type] || '').toLowerCase().includes(q);
+  const match = (e) => textMatch(e)
+    && (!SBF.types.length || SBF.types.includes(GROUP_OF[e.type]))
+    && (!SBF.authors.length || SBF.authors.includes(e.author || 'agent'))
+    && (!SBF.sel || S.selection.has(e.id))
+    && (!SBF.recent || agentEdited(e, working));
+  // A frame that doesn't match itself is still shown, dimmed, above its matching children.
+  const row = (e, child, ctx) => {
+    const sw = ['note', 'rect', 'ellipse'].includes(e.type) && e.color ? `<span class="sw" style="background:${esc(fill(e.color))}"></span>` : `<svg viewBox="0 0 24 24">${TYPE_ICON[e.type] || TYPE_ICON.rect}</svg>`;
+    const n = kids.get(e.id)?.length;
+    return `<li data-id="${esc(e.id)}" class="${child ? 'child' : ''}${ctx ? ' ctx' : ''}${S.selection.has(e.id) ? ' sel' : ''}" title="${esc(outlineLabel(e))}">${sw}<span class="lbl">${esc(outlineLabel(e))}</span>${n ? `<span class="meta">${n}</span>` : ''}</li>`;
+  };
+  const filtering = !!(q || nActive);
+  let html = '', shown = 0;
+  for (const r of roots) {
+    const sub = (kids.get(r.id) || []).sort(byPos).filter(match);
+    const self = match(r);
+    shown += sub.length + self;
+    if (self || sub.length) html += row(r, false, !self && filtering) + sub.map((c) => row(c, true)).join('');
+  }
+  $('#sbCount').textContent = els.length ? String(els.length) : '';
+  $('#sbActive').hidden = !filtering;
+  // With the chips tucked away, name what's on so a filtered list is never a mystery.
+  const what = SBF.open ? [] : [
+    ...TYPE_GROUPS.filter(([k]) => SBF.types.includes(k)).map(([, name]) => name),
+    ...SBF.authors.map((a) => (a === 'you' ? 'You' : a)),
+    ...(SBF.sel ? ['Selected'] : []), ...(SBF.recent ? ['Agent edits'] : []),
+  ];
+  $('#sbShown').textContent = `${shown} of ${els.length}${what.length ? ` · ${what.join(', ')}` : ' shown'}`;
+  $('#sbShown').title = $('#sbShown').textContent;
+  $('#sbOutline').innerHTML = html || `<li class="empty">${filtering ? 'Nothing matches these filters.' : 'Nothing here yet. Pick a tool below, or tag an agent with @.'}</li>`;
+}
+function clearOutlineFilters() {
+  $('#sbFilter').value = '';
+  Object.assign(SBF, { types: [], authors: [], sel: false, recent: false });
+  saveSBF(); renderOutline();
+}
+function toggleOutlineFilter(key) {
+  const [kind, val] = key.split(/:(.*)/s);
+  const flip = (arr) => { const i = arr.indexOf(val); if (i < 0) arr.push(val); else arr.splice(i, 1); };
+  if (kind === 'type') flip(SBF.types);
+  else if (kind === 'author') flip(SBF.authors);
+  else SBF[kind] = !SBF[kind];
+  saveSBF(); renderOutline();
+}
+$('#sbFilter').oninput = queueOutline;
+$('#sbFilter').onkeydown = (e) => { if (e.key === 'Escape') { e.target.value = ''; queueOutline(); e.target.blur(); } };
+$('#sbFiltersBtn').onclick = () => { SBF.open = !SBF.open; saveSBF(); renderOutline(); };
+$('#sbFilters').onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) toggleOutlineFilter(b.dataset.f); };
+$('#sbClear').onclick = clearOutlineFilters;
+$('#sbOutline').onclick = (e) => {
+  const li = e.target.closest('li[data-id]'); if (!li) return;
+  const el = S.elements.get(li.dataset.id); if (!el) return;
+  S.selection = new Set([el.id]);
+  renderSelection(); sendPresence();
+  const r = rectOf(el);
+  fitTo(r, 1);
 };
 
 function describe(el) {
@@ -836,6 +1060,7 @@ addEventListener('keydown', (e) => {
   if (S.editing || e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], dialog')) return;
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (e.key === ' ' && !S.space) { S.space = true; stage.classList.add('panning', 'passive'); e.preventDefault(); return; }
+  if (mod && e.key === '\\') { e.preventDefault(); toggleSidebar(); return; }
   if (mod && k === 'z') { e.preventDefault(); undoRedo(e.shiftKey); return; }
   if (mod && k === 'y') { e.preventDefault(); undoRedo(true); return; }
   if (mod && k === 'd') { e.preventDefault(); duplicate([...S.selection]); return; }

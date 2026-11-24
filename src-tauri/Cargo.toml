@@ -1,0 +1,23 @@
+[package]
+name = "jdraw-desktop"
+version = "0.2.0"
+description = "jdraw desktop app"
+edition = "2021"
+
+[[bin]]
+name = "jdraw"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+strip = true
+lto = true

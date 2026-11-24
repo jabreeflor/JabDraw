@@ -22,6 +22,19 @@ Or don't: the first agent that uses jdraw starts it. Boards live in `~/.jdraw` (
 
 Each board has a project folder that agents run in. It's set from the first agent that works on the board; change it with `bin/jdraw.mjs workdir /path/to/project --board name`.
 
+## Desktop app
+
+jdraw also runs as a standalone desktop app (Tauri). It bundles its own Node, so it works without Node installed.
+
+```bash
+npm run app:build    # → src-tauri/target/release/bundle/macos/jdraw.app (and a .dmg)
+npm run app:dev      # run it without bundling
+```
+
+Building needs Rust and the Tauri CLI (`cargo install tauri-cli --version "^2"`). The first build downloads the latest LTS Node from nodejs.org into `src-tauri/binaries/` and checks its SHA-256 (set `JDRAW_NODE_VERSION=v24.11.0` to pin one).
+
+When it opens, the app reuses a jdraw server already on port 4747, such as one an agent started. Otherwise it starts its own, which stops when you quit the app. It uses the same boards in `~/.jdraw`, and it runs the server with your login shell's `PATH` so it can find `claude`, `codex` and `pi`. Links open in your default browser.
+
 ## Plug in your agents
 
 ```bash

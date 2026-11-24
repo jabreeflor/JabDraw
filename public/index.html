@@ -24,6 +24,7 @@
 
   <header id="topbar">
     <div class="brand">
+      <button id="sidebarOpen" class="sbtoggle" title="Show sidebar (⌘\)" aria-label="Show sidebar"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
       <span class="logo">◆</span>
       <span>jdraw</span>
       <select id="boardPicker" title="Board"></select>
@@ -31,6 +32,30 @@
     </div>
     <div id="agents" class="agents"></div>
   </header>
+
+  <aside id="sidebar" class="sidebar" aria-label="Sidebar">
+    <div class="sb-head">
+      <span class="logo">◆</span>
+      <span class="sb-name">jdraw</span>
+      <span id="sbConn" class="conn" title="Connection">●</span>
+      <span class="grow"></span>
+      <button id="sidebarClose" class="sbtoggle" title="Hide sidebar (⌘\)" aria-label="Hide sidebar"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
+    </div>
+    <section class="sb-section">
+      <div class="sb-title">Boards <button id="sbNewBoard" class="sb-add" title="New board" aria-label="New board">+</button></div>
+      <ol id="sbBoards" class="sb-list"></ol>
+    </section>
+    <section class="sb-section sb-grow">
+      <div class="sb-title">On this board <span id="sbCount" class="sb-count"></span></div>
+      <div class="sb-search">
+        <input id="sbFilter" class="sb-filter" type="search" placeholder="Filter…" autocomplete="off" spellcheck="false" />
+        <button id="sbFiltersBtn" class="sb-fbtn" title="Filter by type, author…" aria-label="Filters" aria-expanded="false" aria-controls="sbFilters"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><b id="sbFiltersN"></b></button>
+      </div>
+      <div id="sbFilters" class="sb-filters" hidden></div>
+      <div id="sbActive" class="sb-active" hidden><span id="sbShown"></span><button id="sbClear" class="sb-link">Clear</button></div>
+      <ol id="sbOutline" class="sb-list sb-outline"></ol>
+    </section>
+  </aside>
 
   <aside id="feed" class="feed" hidden>
     <div id="feedMain">
