@@ -78,7 +78,7 @@ Connecting updates only `mcp.jdraw` in `~/.config/opencode/opencode.json` (respe
 }
 ```
 
-Background sessions use a per-task agent name to avoid inheriting permissions from an existing `jdraw` agent and inject their own connection, so tagging works without running `connect`. They allow jdraw canvas tools and file reads/searches, and deny other tools. The generic OpenCode icon is a jdraw UI symbol.
+Background sessions use a per-task agent name to avoid inheriting permissions from an existing `jdraw` agent and inject their own connection, so tagging works without running `connect`. By default they run with full tool access (shell, web, files, and jdraw canvas tools); switch a session to **Canvas only** in the tag dialog (or set `"access": "canvas"` in `jdraw.config.json`) to restrict it to canvas tools and file reads. The generic OpenCode icon is a jdraw UI symbol.
 
 `--agent` is the name shown on the canvas next to that agent's work. Restart open agent sessions after connecting.
 
@@ -94,20 +94,21 @@ Each tag starts a **session**: `claude #1`, `claude #2`, `codex #1`… A harness
 - **See what they're touching.** While a session runs, its tagged elements glow in the agent's colour, and so does anything an agent edits.
 - **Stop or clear.** Stop a running session from its thread; delete finished ones.
 
-Background sessions are limited to the canvas: they can read files in the project folder but not change them or run shell commands.
+By default, background sessions have **full access** (shell, web, files, and canvas tools) so agents can run tools like `gh` or `git`, inspect repos, and pull tickets directly. Choose **Canvas only (read-only)** in the tag dialog — or set `"access": "canvas"` in `jdraw.config.json` — to restrict sessions to the canvas and read-only file access.
 
-| Harness | Launched as |
+| Harness | Launched as (default `full` access) |
 | --- | --- |
-| Claude Code | `claude -p … --session-id <id>` (then `--resume <id>`) `--mcp-config <jdraw> --strict-mcp-config --allowedTools mcp__jdraw__* Read Grep Glob` |
-| Codex | `codex exec` (then `codex exec resume <id>`) with jdraw added by `-c mcp_servers.jdraw…`, its tools pre-approved, `sandbox_mode="read-only"` |
-| OpenCode 1.x | `opencode run --format json --agent jdraw-<task>` (then `--session <id>`), with jdraw MCP and canvas/read-only permissions injected through `OPENCODE_CONFIG_CONTENT` |
-| Antigravity | `agy -p --output-format json` (then `--conversation <id>`) with `--settings` allowing `mcp(jdraw/*)` and `read_file(*)` and denying `write_file`, `command`, `execute_url`, `download_url` and `unsandboxed`. Uses the server from `npm run connect`, since agy only reads MCP servers from its own config. Other MCP servers you've added to agy stay available to it: agy's deny rules override allow rules, so they can't be blocked without blocking jdraw |
-| Pi | `pi -p --session-id <id> --tools read,grep,find,ls,codemode,mcp__jdraw__*` (uses the server from `npm run connect`) |
+| Claude Code | `claude -p … --session-id <id>` (then `--resume <id>`) `--mcp-config <jdraw> --strict-mcp-config --permission-mode bypassPermissions` |
+| Codex | `codex exec` (then `codex exec resume <id>`) with jdraw added by `-c mcp_servers.jdraw…`, its tools pre-approved, `sandbox_mode="danger-full-access"` |
+| OpenCode 1.x | `opencode run --format json --agent jdraw-<task>` (then `--session <id>`), with jdraw MCP and permissions injected through `OPENCODE_CONFIG_CONTENT` |
+| Antigravity | `agy -p --dangerously-skip-permissions --output-format json` (then `--conversation <id>`), or `--settings` denying writes/shell/URLs in `canvas` mode (uses the server from `npm run connect`) |
+| Pi | `pi -p --session-id <id> --tools read,bash,edit,write,grep,find,ls,codemode,mcp__jdraw__*` (uses the server from `npm run connect`) |
 
-To change these, give sessions more access, or add another harness, create `jdraw.config.json` here:
+To change the default access level, customize flags, or add another harness, create `jdraw.config.json` here:
 
 ```json
 {
+  "access": "full",
   "maxParallel": 3,
   "maxMinutes": 20,
   "harnesses": {

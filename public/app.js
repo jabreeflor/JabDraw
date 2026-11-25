@@ -53,6 +53,7 @@ const S = {
   feed: [],
   tasks: new Map(),
   launchers: ['claude', 'codex', 'pi', 'opencode', 'agy'],
+  defaultAccess: 'full',
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -556,6 +557,7 @@ async function loadState() {
   if (r.artifactPort) S.artifactPort = r.artifactPort;
   S.tasks = new Map((r.tasks || []).map((t) => [t.id, t]));
   if (r.launchers) S.launchers = r.launchers;
+  if (r.defaultAccess) S.defaultAccess = r.defaultAccess;
   renderAgents();
   renderTasks();
   renderBoards(r.boards);
@@ -1783,10 +1785,10 @@ function tagFromMentions(el, before, picked) {
   for (const agent of pendingMentions(el.text, before, picked)) createTask(agent, el.text, [el.id], true);
 }
 
-async function createTask(agent, prompt, targets, dispatch, open = false) {
+async function createTask(agent, prompt, targets, dispatch, open = false, access) {
   await sendChain; // your pending edits (e.g. the note you just tagged) must reach the server first
   const r = await fetch(`/api/tasks?board=${BOARD}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent, prompt, targets, dispatch }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent, prompt, targets, dispatch, ...(access ? { access } : {}) }),
   }).then((x) => x.json()).catch((e) => ({ error: e.message }));
   if (r.error) return toast(r.error);
   S.tasks.set(r.id, r);
@@ -1809,11 +1811,16 @@ const ACTIVE = ['queued', 'running', 'waiting'];
 const STATUS = { queued: 'starting…', running: 'working…', waiting: 'needs you', done: 'done', failed: 'failed', cancelled: 'stopped' };
 
 let tagAgent = null, tagTargets = [];
+function syncTagAccess() {
+  const show = !$('#tagSession').value && $('#tagRun').checked;
+  $('#tagAccessRow').hidden = !show;
+}
 function fillSessions() {
   const sel = $('#tagSession');
   const mine = [...S.tasks.values()].filter((t) => t.agent === tagAgent).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
   sel.innerHTML = `<option value="">New ${esc(tagAgent)} session</option>` + mine.map((t) =>
     `<option value="${esc(t.id)}">Continue ${esc(sessionName(t))}: ${esc(t.title)} (${STATUS[t.status] || t.status})</option>`).join('');
+  syncTagAccess();
 }
 function openTag(ids, agent) {
   tagTargets = ids.filter((id) => S.elements.has(id));
@@ -1829,6 +1836,7 @@ function openTag(ids, agent) {
     b.onclick = () => { tagAgent = name; for (const x of box.children) x.classList.toggle('on', x === b); fillSessions(); $('#tagPrompt').focus(); };
     box.append(b);
   }
+  $('#tagAccess').value = S.defaultAccess || 'full';
   fillSessions();
   $('#tagTargets').textContent = tagTargets.length
     ? `On ${tagTargets.length === 1 ? describe(S.elements.get(tagTargets[0])) : `${tagTargets.length} selected elements`}`
@@ -1837,6 +1845,8 @@ function openTag(ids, agent) {
   $('#tagDialog').showModal();
   $('#tagPrompt').focus();
 }
+$('#tagSession').addEventListener('change', syncTagAccess);
+$('#tagRun').addEventListener('change', syncTagAccess);
 $('#tagBtn').onclick = () => openTag([...S.selection]);
 $('#tagPrompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#tagSend').click(); } });
 $('#tagDialog').addEventListener('close', () => {
@@ -1848,7 +1858,7 @@ $('#tagDialog').addEventListener('close', () => {
     const extra = tagTargets.length ? `\n\n(Look at: ${tagTargets.map((id) => `${id} ${describe(S.elements.get(id))}`).join(', ')})` : '';
     sendMessage(existing, prompt + extra);
     openThread(existing);
-  } else createTask(tagAgent, prompt, tagTargets, $('#tagRun').checked, true);
+  } else createTask(tagAgent, prompt, tagTargets, $('#tagRun').checked, true, $('#tagAccess').value);
 });
 
 // Unread = agent messages you haven't seen in the thread view.

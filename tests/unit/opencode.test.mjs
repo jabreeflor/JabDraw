@@ -63,13 +63,21 @@ test('task agent permissions do not inherit an existing permissive jdraw agent',
   try {
     const file = join(root, 'opencode.json');
     writeFileSync(file, JSON.stringify({ agent: { jdraw: { permission: { '*': 'allow', bash: 'allow', edit: 'allow' } } } }));
-    const config = openCodeConfig(process.execPath, resolve('bin/jdraw-mcp.mjs'), 'regression');
+    const canvasConfig = openCodeConfig(process.execPath, resolve('bin/jdraw-mcp.mjs'), 'regression', 'canvas');
     const agent = JSON.parse(execFileSync('opencode', ['debug', 'agent', 'jdraw-regression'], {
       cwd: root,
-      env: { ...process.env, OPENCODE_CONFIG: file, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) },
+      env: { ...process.env, OPENCODE_CONFIG: file, OPENCODE_CONFIG_CONTENT: JSON.stringify(canvasConfig) },
       encoding: 'utf8', timeout: 30000,
     }));
     for (const tool of ['bash', 'edit', 'write', 'task']) assert.equal(agent.tools[tool], false, tool);
     for (const tool of ['read', 'glob', 'grep']) assert.equal(agent.tools[tool], true, tool);
+
+    const fullConfig = openCodeConfig(process.execPath, resolve('bin/jdraw-mcp.mjs'), 'fullrun', 'full');
+    const fullAgent = JSON.parse(execFileSync('opencode', ['debug', 'agent', 'jdraw-fullrun'], {
+      cwd: root,
+      env: { ...process.env, OPENCODE_CONFIG: file, OPENCODE_CONFIG_CONTENT: JSON.stringify(fullConfig) },
+      encoding: 'utf8', timeout: 30000,
+    }));
+    for (const tool of ['bash', 'edit', 'write', 'read', 'glob', 'grep']) assert.equal(fullAgent.tools[tool], true, tool);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

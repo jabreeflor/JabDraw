@@ -100,6 +100,22 @@ test.describe('threads', () => {
     expect(after.sessionId).toBe(first.sessionId);
   });
 
+  test('the tag dialog defaults to full access and lets you pick canvas-only', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('Shift+Digit2');
+    await expect(page.locator('#tagAccess')).toBeVisible();
+    await expect(page.locator('#tagAccess')).toHaveValue('full');
+    await page.locator('#tagAccess').selectOption('canvas');
+    await page.locator('.tagagent', { hasText: 'claude' }).click();
+    await page.locator('#tagPrompt').fill('Add a note');
+    await page.locator('#tagSend').click();
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const [s] = await session(request, board);
+    expect(s.access).toBe('canvas');
+    await expect.poll(() => status(request, board, s.id)).toBe('done');
+  });
+
   test('the tag dialog can continue an existing session instead of starting one', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
@@ -108,6 +124,7 @@ test.describe('threads', () => {
     await page.keyboard.press('Shift+Digit2');
     await page.locator('.tagagent', { hasText: 'claude' }).click();
     await page.locator('#tagSession').selectOption(s.id);
+    await expect(page.locator('#tagAccessRow')).toBeHidden();
     await page.locator('#tagPrompt').fill('and make it bigger');
     await page.locator('#tagSend').click();
     await expect(agentSaid(page).last()).toContainText('resumed');

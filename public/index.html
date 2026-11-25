@@ -160,8 +160,9 @@
       <p id="tagTargets" class="muted"></p>
       <div id="tagAgents" class="tagagents"></div>
       <div class="tagsession"><label for="tagSession" class="muted">Session</label><select id="tagSession"></select></div>
+      <div class="tagsession" id="tagAccessRow"><label for="tagAccess" class="muted">Access</label><select id="tagAccess"><option value="full">Full (shell, files, web)</option><option value="canvas">Canvas only (read-only)</option></select></div>
       <textarea id="tagPrompt" rows="4" placeholder="What should it do? e.g. Turn these notes into a flow, or mock this screen up in HTML"></textarea>
-      <label class="muted"><input type="checkbox" id="tagRun" checked> Start it now in the background (canvas-only access)</label>
+      <label class="muted"><input type="checkbox" id="tagRun" checked> Start it now in the background</label>
       <div class="row"><button value="cancel" formnovalidate>Cancel</button><button id="tagSend" value="send" class="primary">Send <kbd>⌘↵</kbd></button></div>
     </form>
   </dialog>

@@ -11,7 +11,7 @@ import { Store, validBoard } from './lib/store.mjs';
 import { DATA_DIR } from './lib/paths.mjs';
 import { tools, runTool, GUIDE } from './lib/tools.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
-import { Dispatcher, knownAgents } from './lib/dispatch.mjs';
+import { Dispatcher, knownAgents, config as dispatchConfig } from './lib/dispatch.mjs';
 import { startArtifactServer, serveStatic } from './lib/artifacts.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -160,7 +160,7 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/state' && req.method === 'GET') {
       const b = store.board(board);
-      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers: knownAgents(), artifactPort: ARTIFACT_PORT, meta: b.meta });
+      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers: knownAgents(), defaultAccess: dispatchConfig().access, artifactPort: ARTIFACT_PORT, meta: b.meta });
     }
 
     if (p === '/api/boards') return send(res, 200, { boards: store.listBoards(), default: store.defaultBoard() });
@@ -182,10 +182,10 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { version: r.version });
     }
 
-    if (p === '/api/tasks' && req.method === 'GET') return send(res, 200, { tasks: store.taskList(board), launchers: knownAgents() });
+    if (p === '/api/tasks' && req.method === 'GET') return send(res, 200, { tasks: store.taskList(board), launchers: knownAgents(), defaultAccess: dispatchConfig().access });
     if (p === '/api/tasks' && req.method === 'POST') {
       const body = await readJson(req);
-      try { return send(res, 200, store.createTask(board, { agent: body.agent, prompt: body.prompt, targets: body.targets || [], by: 'you', dispatch: body.dispatch !== false })); }
+      try { return send(res, 200, store.createTask(board, { agent: body.agent, prompt: body.prompt, targets: body.targets || [], by: 'you', dispatch: body.dispatch !== false, access: body.access })); }
       catch (e) { return send(res, 400, { error: e.message }); }
     }
     let m;

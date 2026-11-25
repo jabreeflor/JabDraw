@@ -25,3 +25,13 @@ test('OpenCode JSON errors fail the session even with a zero exit code', async (
   await expect.poll(async () => (await session(request, board, task.id)).status).toBe('failed');
   expect((await session(request, board, task.id)).messages.at(-1).text).toContain('Provider unavailable');
 });
+
+test('OpenCode respects full vs canvas access modes', async ({ request }, info) => {
+  const board = newBoard(info);
+  const full = await (await request.post(`/api/tasks?board=${board}`, { data: { agent: 'opencode', prompt: 'PERM' } })).json();
+  const canvas = await (await request.post(`/api/tasks?board=${board}`, { data: { agent: 'opencode', prompt: 'PERM', access: 'canvas' } })).json();
+  await expect.poll(async () => (await session(request, board, full.id)).status).toBe('done');
+  await expect.poll(async () => (await session(request, board, canvas.id)).status).toBe('done');
+  expect((await session(request, board, full.id)).messages.at(-1).text).toBe('perm:allow');
+  expect((await session(request, board, canvas.id)).messages.at(-1).text).toBe('perm:deny');
+});
