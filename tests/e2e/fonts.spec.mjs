@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { newBoard, open, agentAdd, agentTool, elements } from './helpers.mjs';
 
-// Canvas text is hand-drawn by default (self-hosted Shantell Sans), each element can
+// Canvas text is hand-drawn by default (self-hosted Patrick Hand), each element can
 // switch to sans / serif / mono from the selection bar, and the UI chrome stays sans.
 const family = (page, sel) => page.locator(sel).first().evaluate((n) => getComputedStyle(n).fontFamily);
-const isDraw = (f) => /Shantell Sans/.test(f);
+const isDraw = (f) => /Patrick Hand/.test(f);
 
 async function seed(request, board) {
   return agentAdd(request, board, [
@@ -26,9 +26,9 @@ test.describe('fonts', () => {
     // It is really downloaded from /fonts (no CDN) and ready to draw.
     await expect.poll(() => page.evaluate(async () => {
       await document.fonts.ready;
-      return document.fonts.check('16px "Shantell Sans"') && [...document.fonts].some((f) => f.family.includes('Shantell Sans') && f.status === 'loaded');
+      return document.fonts.check('16px "Patrick Hand"') && [...document.fonts].some((f) => f.family.includes('Patrick Hand') && f.status === 'loaded');
     })).toBe(true);
-    const res = await request.get('/fonts/ShantellSans-Informal-latin.woff2');
+    const res = await request.get('/fonts/PatrickHand-Regular-latin.woff2');
     expect(res.ok()).toBe(true);
     expect((await res.body()).subarray(0, 4).toString('latin1')).toBe('wOF2');
     expect((await request.get('/fonts/OFL.txt')).ok()).toBe(true);
@@ -37,7 +37,7 @@ test.describe('fonts', () => {
       expect(isDraw(await family(page, sel)), sel).toBe(true);
     }
     // The text is actually rendered with it, not a fallback.
-    expect(await page.evaluate(() => document.fonts.check('16px "Shantell Sans"', 'A sticky note'))).toBe(true);
+    expect(await page.evaluate(() => document.fonts.check('16px "Patrick Hand"', 'A sticky note'))).toBe(true);
     // Artifacts are untouched.
     expect(isDraw(await family(page, '.el[data-id="h1"] .chrome .label'))).toBe(false);
 
