@@ -37,15 +37,16 @@ When it opens, the app reuses a jdraw server already on port 4747, such as one a
 
 ### Releases and auto-updates
 
-Push a new versioned release with:
+Push a new versioned release directly from your Apple Silicon Mac:
 
 ```bash
-npm run release -- patch         # bumps version, commits, tags vX.Y.Z, and pushes
+npm run release -- patch         # bumps version, builds jdraw.app + .dmg, signs, tags vX.Y.Z, pushes & publishes GitHub Release
 npm run release -- minor         # or major, or an explicit version like 0.3.0
+npm run release -- --publish     # build & publish the current version without bumping
 npm run release -- patch --dry-run
 ```
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds the Apple Silicon macOS app (`jdraw.app` + `.dmg`), ad-hoc signs it, packages `jdraw-darwin-aarch64.app.tar.gz` with a SHA-256 `latest.json` manifest, and publishes a GitHub Release.
+This builds `jdraw.app` and the `.dmg` locally via `cargo tauri build`, ad-hoc signs it, packages `jdraw-darwin-aarch64.app.tar.gz` with a SHA-256 `latest.json` manifest and `SHA256SUMS.txt`, and uploads them to GitHub Releases via `gh`. (A manual [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow is also included if you want to trigger builds on GitHub Actions via `workflow_dispatch`.)
 
 Because this repo is private, the desktop app authenticates against the GitHub Releases API using your local `gh auth login` session (or `JDRAW_GITHUB_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN`). On launch (and every 4 hours, or via **jdraw → Check for Updates…**), it downloads and SHA-256-verifies any newer release in the background and prompts to **Restart & Update**, atomically replacing the installed `jdraw.app` bundle. Logs go to `~/.jdraw/updater.log`. Set `JDRAW_DISABLE_UPDATER=1` to turn off automatic checks.
 
