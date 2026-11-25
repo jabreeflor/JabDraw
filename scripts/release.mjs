@@ -57,7 +57,7 @@ if (next === current) {
 }
 
 function git(gitArgs, opts = {}) {
-  return execFileSync('git', gitArgs, { cwd: ROOT, encoding: 'utf8', ...opts }).trim();
+  return (execFileSync('git', gitArgs, { cwd: ROOT, encoding: 'utf8', ...opts }) || '').trim();
 }
 
 const status = git(['status', '--porcelain']);
