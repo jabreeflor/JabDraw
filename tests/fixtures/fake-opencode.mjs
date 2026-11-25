@@ -1,7 +1,7 @@
 // Exercise the real launcher's JSON parsing and resume protocol without a model.
 import assert from 'node:assert/strict';
 const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
-assert.equal(config.agent.jdraw.permission['*'], 'deny');
+assert.equal(config.agent[`jdraw-${process.env.JDRAW_TASK}`].permission['*'], 'deny');
 assert.equal(config.mcp.jdraw.command.at(-1), process.env.JDRAW_TASK);
 const args = process.argv.slice(2);
 const resumed = args[0] === '--session';

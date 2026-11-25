@@ -77,7 +77,7 @@ Connecting updates only `mcp.jdraw` in `~/.config/opencode/opencode.json` (respe
 }
 ```
 
-Background sessions inject their own connection, so tagging works without running `connect`. They allow jdraw canvas tools and file reads/searches, and deny other tools. The generic OpenCode icon is a jdraw UI symbol.
+Background sessions use a per-task agent name to avoid inheriting permissions from an existing `jdraw` agent and inject their own connection, so tagging works without running `connect`. They allow jdraw canvas tools and file reads/searches, and deny other tools. The generic OpenCode icon is a jdraw UI symbol.
 
 `--agent` is the name shown on the canvas next to that agent's work. Restart open agent sessions after connecting.
 
@@ -99,7 +99,7 @@ Background sessions are limited to the canvas: they can read files in the projec
 | --- | --- |
 | Claude Code | `claude -p … --session-id <id>` (then `--resume <id>`) `--mcp-config <jdraw> --strict-mcp-config --allowedTools mcp__jdraw__* Read Grep Glob` |
 | Codex | `codex exec` (then `codex exec resume <id>`) with jdraw added by `-c mcp_servers.jdraw…`, its tools pre-approved, `sandbox_mode="read-only"` |
-| OpenCode 1.x | `opencode run --format json --agent jdraw` (then `--session <id>`), with jdraw MCP and canvas/read-only permissions injected through `OPENCODE_CONFIG_CONTENT` |
+| OpenCode 1.x | `opencode run --format json --agent jdraw-<task>` (then `--session <id>`), with jdraw MCP and canvas/read-only permissions injected through `OPENCODE_CONFIG_CONTENT` |
 | Pi | `pi -p --session-id <id> --tools read,grep,find,ls,codemode,mcp__jdraw__*` (uses the server from `npm run connect`) |
 
 To change these, give sessions more access, or add another harness, create `jdraw.config.json` here:
