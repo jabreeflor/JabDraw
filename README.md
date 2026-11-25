@@ -1,12 +1,12 @@
 # jdraw
 
-An infinite canvas you share with your coding agents. You sketch, they build: sticky notes, flows, frames, and working prototypes, videos and live pages you can click, type and play in right on the canvas. Tag Claude Code, Codex or Pi on anything, and talk to them in a thread while they work.
+An infinite canvas you share with your coding agents. You sketch, they build: sticky notes, flows, frames, and working prototypes, videos and live pages you can click, type and play in right on the canvas. Tag Claude Code, Codex, Pi or OpenCode on anything, and talk to them in a thread while they work.
 
 It doesn't depend on any one harness. Agents reach it three ways, all backed by the same tools:
 
 | Way in | Use it for |
 | --- | --- |
-| **MCP (stdio)** `bin/jdraw-mcp.mjs` | Claude Code, Codex, Pi, or anything that launches MCP servers. Starts the jdraw server for you if it isn't running. |
+| **MCP (stdio)** `bin/jdraw-mcp.mjs` | Claude Code, Codex, Pi, OpenCode, or anything that launches MCP servers. Starts the jdraw server for you if it isn't running. |
 | **MCP (HTTP)** `http://localhost:4747/mcp` | Harnesses that prefer a URL. Needs the server running. |
 | **CLI** `bin/jdraw.mjs` | Any agent with a shell, no MCP needed. |
 
@@ -33,12 +33,12 @@ npm run app:dev      # run it without bundling
 
 Building needs Rust and the Tauri CLI (`cargo install tauri-cli --version "^2"`). The first build downloads the latest LTS Node from nodejs.org into `src-tauri/binaries/` and checks its SHA-256 (set `JDRAW_NODE_VERSION=v24.11.0` to pin one).
 
-When it opens, the app reuses a jdraw server already on port 4747, such as one an agent started. Otherwise it starts its own, which stops when you quit the app. It uses the same boards in `~/.jdraw`, and it runs the server with your login shell's `PATH` so it can find `claude`, `codex` and `pi`. Links open in your default browser.
+When it opens, the app reuses a jdraw server already on port 4747, such as one an agent started. Otherwise it starts its own, which stops when you quit the app. It uses the same boards in `~/.jdraw`, and it runs the server with your login shell's `PATH` so it can find `claude`, `codex`, `pi` and `opencode`. Links open in your default browser.
 
 ## Plug in your agents
 
 ```bash
-npm run connect                  # registers "jdraw" with claude, codex and pi (whichever are installed)
+npm run connect                  # registers "jdraw" with claude, codex, pi and opencode (whichever are installed)
 npm run connect -- claude        # just one
 npm run connect -- --dry-run     # print the commands instead
 npm run connect -- --remove      # undo
@@ -52,17 +52,44 @@ codex mcp add jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent codex
 pi mcp add jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent pi
 ```
 
+### OpenCode
+
+OpenCode **1.x** is supported (verified with 1.18.11); V2 uses a different configuration schema. Tag `@opencode` to launch it, then reply in the thread to continue the same session. Configure your model/provider in OpenCode first.
+
+```bash
+npm run connect -- opencode
+npm run connect -- opencode --dry-run
+npm run connect -- opencode --remove
+```
+
+Connecting updates only `mcp.jdraw` in `~/.config/opencode/opencode.json` (respects `XDG_CONFIG_HOME`). Existing JSONC files are left untouched; if you use `opencode.jsonc`, add or remove this entry manually:
+
+```json
+{
+  "mcp": {
+    "jdraw": {
+      "type": "local",
+      "command": ["node", "/absolute/path/to/jdraw/bin/jdraw-mcp.mjs", "--agent", "opencode"],
+      "enabled": true,
+      "timeout": 1800000
+    }
+  }
+}
+```
+
+Background sessions inject their own connection, so tagging works without running `connect`. They allow jdraw canvas tools and file reads/searches, and deny other tools. The generic OpenCode icon is a jdraw UI symbol.
+
 `--agent` is the name shown on the canvas next to that agent's work. Restart open agent sessions after connecting.
 
 ## Agent sessions and threads
 
-Select something (or nothing, for the whole board) and press **@**, or click **@ Tag agent**, or an agent's chip at the top right. Pick Claude, Codex or Pi, say what you want. Writing `@codex make this darker` in a note does the same, with that note as the target.
+Select something (or nothing, for the whole board) and press **@**, or click **@ Tag agent**, or an agent's chip at the top right. Pick Claude, Codex, Pi or OpenCode, say what you want. Writing `@codex make this darker` in a note does the same, with that note as the target.
 
 Each tag starts a **session**: `claude #1`, `claude #2`, `codex #1`… A harness can run several sessions at once (3 by default), each with its own conversation thread.
 
 - **Talk while it works.** Open a session (its pill on the canvas, the sessions panel, or the toast) and type. Your message reaches the agent on its next canvas tool call, attached to the result as `humanMessages`.
 - **It talks back.** Agents post progress and answers with `canvas_reply`, and can stop to ask you with `canvas_ask`. The session shows **needs you** until you answer.
-- **Keep going after it's done.** Replying to a finished session resumes the same harness session, with the full context of the conversation: Claude `--resume`, Codex `exec resume`, Pi `--session-id`. In the tag dialog, choose an existing session to continue it instead of starting a new one.
+- **Keep going after it's done.** Replying to a finished session resumes the same harness session, with the full context of the conversation: Claude `--resume`, Codex `exec resume`, Pi `--session-id`, OpenCode `--session`. In the tag dialog, choose an existing session to continue it instead of starting a new one.
 - **See what they're touching.** While a session runs, its tagged elements glow in the agent's colour, and so does anything an agent edits.
 - **Stop or clear.** Stop a running session from its thread; delete finished ones.
 
@@ -72,6 +99,7 @@ Background sessions are limited to the canvas: they can read files in the projec
 | --- | --- |
 | Claude Code | `claude -p … --session-id <id>` (then `--resume <id>`) `--mcp-config <jdraw> --strict-mcp-config --allowedTools mcp__jdraw__* Read Grep Glob` |
 | Codex | `codex exec` (then `codex exec resume <id>`) with jdraw added by `-c mcp_servers.jdraw…`, its tools pre-approved, `sandbox_mode="read-only"` |
+| OpenCode 1.x | `opencode run --format json --agent jdraw` (then `--session <id>`), with jdraw MCP and canvas/read-only permissions injected through `OPENCODE_CONFIG_CONTENT` |
 | Pi | `pi -p --session-id <id> --tools read,grep,find,ls,codemode,mcp__jdraw__*` (uses the server from `npm run connect`) |
 
 To change these, give sessions more access, or add another harness, create `jdraw.config.json` here:
@@ -81,7 +109,7 @@ To change these, give sessions more access, or add another harness, create `jdra
   "maxParallel": 3,
   "maxMinutes": 20,
   "harnesses": {
-    "opencode": { "cmd": "opencode", "args": ["run", "{prompt}"] }
+    "custom": { "cmd": "my-agent", "args": ["run", "{prompt}"] }
   }
 }
 ```
@@ -163,6 +191,7 @@ End-to-end tests drive the real app in Chromium with Playwright:
 ```bash
 npm install && npx playwright install chromium   # once
 npm test                                         # headless, ~10s
+node --test tests/unit/*.test.mjs                 # connector and output parsing
 npm run test:ui                                  # watch them run
 npm run test:report                              # last run's report, with traces of failures
 ```
@@ -189,7 +218,7 @@ lib/paths.mjs       where data lives (~/.jdraw)
 lib/client.mjs      finds or starts the server for the CLI and bridge
 bin/jdraw.mjs       CLI
 bin/jdraw-mcp.mjs   stdio MCP bridge
-bin/connect.mjs     registers jdraw with Claude Code, Codex and Pi
+bin/connect.mjs     registers jdraw with Claude Code, Codex, Pi and OpenCode
 public/             the canvas UI (vanilla JS); icons/ has the harness logos
 tests/e2e/          Playwright tests; tests/fixtures/ has the fake agent and media
 ```

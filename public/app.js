@@ -18,8 +18,8 @@ const TEXT_TYPES = new Set(['note', 'text', 'rect', 'ellipse', 'frame', 'arrow']
 const SWATCHES = ['yellow', 'orange', 'pink', 'purple', 'blue', 'teal', 'green', 'gray', 'white', 'black'];
 const fill = (c, d) => FILL[c] || c || d;
 const ink = (c, d = 'var(--ink)') => INK[c] || c || d;
-const AGENT_COLORS = { you: '#3b6cf6', claude: '#d97757', codex: '#10a37f', pi: '#4d9abf' };
-const ICONS = new Set(['claude', 'codex', 'pi']);
+const AGENT_COLORS = { you: '#3b6cf6', claude: '#d97757', codex: '#10a37f', pi: '#4d9abf', opencode: '#6b7280' };
+const ICONS = new Set(['claude', 'codex', 'pi', 'opencode']);
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Round avatar with the harness's real logo, or a coloured initial for anything else.
 function avatar(name, cls = '') {
@@ -49,7 +49,7 @@ const S = {
   agents: [],
   feed: [],
   tasks: new Map(),
-  launchers: ['claude', 'codex', 'pi'],
+  launchers: ['claude', 'codex', 'pi', 'opencode'],
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -1094,6 +1094,9 @@ $('#helpBtn').onclick = () => {
     ``,
     `# Pi`,
     `pi mcp add jdraw --url ${o}/mcp?agent=pi`,
+    ``,
+    `# OpenCode 1.x (run in the jdraw folder)`,
+    `npm run connect -- opencode`,
     ``,
     `# Anything else (stdio MCP bridge)`,
     `node <jdraw folder>/bin/jdraw-mcp.mjs --agent <name>`,

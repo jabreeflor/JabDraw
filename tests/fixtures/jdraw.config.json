@@ -16,6 +16,12 @@
       "cmd": "node",
       "args": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "{prompt}"],
       "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "--resume", "{prompt}"]
+    },
+    "opencode": {
+      "cmd": "node",
+      "args": ["tests/fixtures/fake-opencode.mjs", "{prompt}"],
+      "resumeArgs": ["tests/fixtures/fake-opencode.mjs", "--session", "{sessionId}", "{prompt}"],
+      "outputFormat": "opencode"
     }
   }
 }
