@@ -150,7 +150,7 @@
     <pre id="helpCmds"></pre>
     <p>No MCP? Any agent with a shell can use the CLI: <code>bin/jdraw.mjs read</code></p>
     <h3>Shortcuts</h3>
-    <p class="keys">@ tag an agent (or write @claude / @codex / @pi in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · P pen · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
+    <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · P pen · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
     <form method="dialog"><button>Close</button></form>
   </dialog>
 
@@ -160,14 +160,17 @@
       <p id="tagTargets" class="muted"></p>
       <div id="tagAgents" class="tagagents"></div>
       <div class="tagsession"><label for="tagSession" class="muted">Session</label><select id="tagSession"></select></div>
+      <div class="tagsession" id="tagAccessRow"><label for="tagAccess" class="muted">Access</label><select id="tagAccess"><option value="full">Full (shell, files, web)</option><option value="canvas">Canvas only (read-only)</option></select></div>
       <textarea id="tagPrompt" rows="4" placeholder="What should it do? e.g. Turn these notes into a flow, or mock this screen up in HTML"></textarea>
-      <label class="muted"><input type="checkbox" id="tagRun" checked> Start it now in the background (canvas-only access)</label>
+      <label class="muted"><input type="checkbox" id="tagRun" checked> Start it now in the background</label>
       <div class="row"><button value="cancel" formnovalidate>Cancel</button><button id="tagSend" value="send" class="primary">Send <kbd>⌘↵</kbd></button></div>
     </form>
   </dialog>
 
   <dialog id="logDialog"><h3 id="logTitle"></h3><pre id="logBody"></pre><form method="dialog"><button>Close</button></form></dialog>
 
+  <div id="mentionMenu" class="mention-menu" role="listbox" aria-label="Tag an agent" hidden></div>
+  <button id="mentionChip" class="mention-chip" type="button" hidden></button>
   <div id="toast" class="toast" hidden></div>
   <script type="module" src="/app.js"></script>
 </body>

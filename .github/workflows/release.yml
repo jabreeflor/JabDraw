@@ -1,0 +1,130 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing v* tag to build and upload assets for (optional)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve release tag & verify versions
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            echo "Release tag must start with 'v' (got: $TAG)" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          PKG_VER=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          TAURI_VER=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
+          CARGO_VER=$(node -e "const s=require('fs').readFileSync('src-tauri/Cargo.toml','utf8'); console.log(s.match(/^version\s*=\s*\"([^\"]+)\"/m)[1])")
+          if [[ "$PKG_VER" != "$VERSION" || "$TAURI_VER" != "$VERSION" || "$CARGO_VER" != "$VERSION" ]]; then
+            echo "Version mismatch for tag $TAG:" >&2
+            echo "  package.json:              $PKG_VER" >&2
+            echo "  src-tauri/tauri.conf.json: $TAURI_VER" >&2
+            echo "  src-tauri/Cargo.toml:      $CARGO_VER" >&2
+            echo "Run 'npm run release -- $VERSION' to bump all files together." >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build Tauri app (aarch64-apple-darwin)
+        run: npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin
+
+      - name: Ad-hoc sign & package release artifacts
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
+          APP_PATH="$BUNDLE_DIR/macos/jdraw.app"
+          DMG_PATH=$(ls "$BUNDLE_DIR"/dmg/*.dmg | head -n 1)
+          OUT_DIR="release-artifacts"
+          mkdir -p "$OUT_DIR"
+
+          # Apply a consistent ad-hoc signature across the .app and bundled Node sidecar.
+          codesign --force --deep --sign - "$APP_PATH"
+          codesign --verify --deep --strict "$APP_PATH"
+
+          # Package updater tarball without macOS AppleDouble (._*) metadata files.
+          TARBALL="jdraw-darwin-aarch64.app.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$TARBALL" -C "$BUNDLE_DIR/macos" jdraw.app
+
+          # Copy DMG for fresh installs.
+          DMG_NAME=$(basename "$DMG_PATH")
+          cp "$DMG_PATH" "$OUT_DIR/$DMG_NAME"
+
+          # Compute SHA-256 digests and updater manifest.
+          TAR_SHA=$(shasum -a 256 "$OUT_DIR/$TARBALL" | awk '{print $1}')
+          (cd "$OUT_DIR" && shasum -a 256 "$TARBALL" "$DMG_NAME" > SHA256SUMS.txt)
+
+          TARBALL="$TARBALL" TAR_SHA="$TAR_SHA" OUT_DIR="$OUT_DIR" node -e '
+            const fs = require("fs");
+            const manifest = {
+              version: process.env.VERSION,
+              tag: process.env.TAG,
+              pub_date: new Date().toISOString(),
+              platforms: {
+                "darwin-aarch64": {
+                  asset: process.env.TARBALL,
+                  sha256: process.env.TAR_SHA,
+                },
+              },
+            };
+            fs.writeFileSync(process.env.OUT_DIR + "/latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+
+          ls -lh "$OUT_DIR"
+          cat "$OUT_DIR/latest.json"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/* --clobber
+          else
+            gh release create "$TAG" release-artifacts/* \
+              --title "jdraw $TAG" \
+              --generate-notes
+          fi

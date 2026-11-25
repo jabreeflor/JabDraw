@@ -100,6 +100,22 @@ test.describe('threads', () => {
     expect(after.sessionId).toBe(first.sessionId);
   });
 
+  test('the tag dialog defaults to full access and lets you pick canvas-only', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('Shift+Digit2');
+    await expect(page.locator('#tagAccess')).toBeVisible();
+    await expect(page.locator('#tagAccess')).toHaveValue('full');
+    await page.locator('#tagAccess').selectOption('canvas');
+    await page.locator('.tagagent', { hasText: 'claude' }).click();
+    await page.locator('#tagPrompt').fill('Add a note');
+    await page.locator('#tagSend').click();
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const [s] = await session(request, board);
+    expect(s.access).toBe('canvas');
+    await expect.poll(() => status(request, board, s.id)).toBe('done');
+  });
+
   test('the tag dialog can continue an existing session instead of starting one', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
@@ -108,6 +124,7 @@ test.describe('threads', () => {
     await page.keyboard.press('Shift+Digit2');
     await page.locator('.tagagent', { hasText: 'claude' }).click();
     await page.locator('#tagSession').selectOption(s.id);
+    await expect(page.locator('#tagAccessRow')).toBeHidden();
     await page.locator('#tagPrompt').fill('and make it bigger');
     await page.locator('#tagSend').click();
     await expect(agentSaid(page).last()).toContainText('resumed');
@@ -148,6 +165,97 @@ test.describe('threads', () => {
     expect(s.agent).toBe('pi');
     expect(s.targets).toEqual([note.id]);
     expect(s.messages[0].text).toBe('@pi tidy this up');
+  });
+
+  test('typing @ prefills matching agents with keyboard and starts work right away', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('n');
+    await page.mouse.click(500, 300);
+    await page.keyboard.type('@c');
+
+    const menu = page.locator('#mentionMenu');
+    await expect(menu).toBeVisible();
+    // Prefix matches come first: claude, codex, then substring opencode.
+    await expect(menu.locator('.mention-item .m-name')).toHaveText(['@claude', '@codex', '@opencode']);
+    await expect(menu.locator('.mention-item').first()).toHaveAttribute('aria-selected', 'true');
+
+    // ArrowDown to codex, Enter prefills "@codex " and closes the menu without leaving edit mode.
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.locator('.mention-item').nth(1)).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeHidden();
+    await expect(page.locator('#mentionChip')).toContainText('Start codex');
+
+    await page.keyboard.type('build a prototype');
+    await page.keyboard.press('ControlOrMeta+Enter');
+
+    const [note] = await waitForElements(request, board, 'note');
+    expect(note.text).toBe('@codex build a prototype');
+    await expect(page.locator(`[data-id="${note.id}"] .mention`)).toHaveText('@codex');
+    await expect(page.locator(`[data-id="${note.id}"]`)).toHaveClass(/working/);
+    await expect(page.locator(`[data-id="${note.id}"] .taskpill`)).toContainText('codex #1');
+
+    // Agent actually ran and landed work on the canvas right away.
+    const notes = await waitForElements(request, board, 'note', 2);
+    expect(notes.find((n) => n.text === 'fake note').author).toBe('codex');
+    const [s] = await session(request, board);
+    expect(s.agent).toBe('codex');
+    expect(s.targets).toEqual([note.id]);
+    expect(s.messages[0].text).toBe('@codex build a prototype');
+  });
+
+  test('clicking a prefill agent in a text element and clicking Start launches it immediately', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('t');
+    await page.mouse.click(500, 300);
+    await page.keyboard.type('Hey @');
+
+    const menu = page.locator('#mentionMenu');
+    await expect(menu).toBeVisible();
+    await menu.locator('.mention-item[data-agent="claude"]').click();
+    await expect(menu).toBeHidden();
+
+    // Editor kept focus so continuing to type appends after "@claude ".
+    await page.keyboard.type('sketch this');
+    const chip = page.locator('#mentionChip');
+    await expect(chip).toContainText('Start claude');
+    await chip.click();
+
+    const [txt] = await waitForElements(request, board, 'text');
+    expect(txt.text).toBe('Hey @claude sketch this');
+    const notes = await waitForElements(request, board, 'note', 1);
+    expect(notes[0].author).toBe('claude');
+    const [s] = await session(request, board);
+    expect(s.agent).toBe('claude');
+    expect(s.targets).toEqual([txt.id]);
+  });
+
+  test('Tab prefills, Escape dismisses only the menu, and emails do not trigger mentions', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('n');
+    await page.mouse.click(500, 300);
+    await page.keyboard.type('contact test@claude.com and @p');
+
+    const menu = page.locator('#mentionMenu');
+    await expect(menu).toBeVisible();
+    // Escape dismisses only the popup while keeping edit mode active.
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await page.keyboard.type('i');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(menu).toBeHidden();
+    await page.keyboard.type('check this');
+    await page.mouse.click(1200, 800);
+
+    const [note] = await waitForElements(request, board, 'note');
+    expect(note.text).toBe('contact test@claude.com and @pi check this');
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const sessions = await session(request, board);
+    expect(sessions.map((s) => s.agent)).toEqual(['pi']); // email @claude did not trigger
   });
 
   test('a failed run says why, and sessions can be deleted', async ({ page, request }, info) => {

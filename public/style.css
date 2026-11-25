@@ -221,6 +221,8 @@ dialog form button { border: 1px solid var(--line); background: var(--panel); pa
 .av-codex { background: #0d0d0d; }
 .av-pi { background: #fff; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
 .av-pi img { width: 100%; height: 100%; }
+.av-opencode { background: #6b7280; }
+.av-opencode img { width: 100%; height: 100%; }
 .el .badge { display: inline-flex; align-items: center; gap: .35em; padding: .2em .55em .2em .2em; }
 .el .badge .av { width: 1.5em; height: 1.5em; }
 
@@ -570,3 +572,36 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 @media (max-width: 1160px) { body:has(#ctxbar:not([hidden])) .minimap { bottom: 120px; } }
 @media (max-width: 960px) { .minimap { bottom: 130px; } body:has(#ctxbar:not([hidden])) .minimap { bottom: 172px; } }
 @media (max-width: 760px) { .minimap { display: none !important; } #minimapBtn, .zoomctl .sep { display: none; } }
+
+/* ---- Inline @agent mention autocomplete, tag chip & highlights ------------ */
+.mention {
+  display: inline; border-radius: 4px; padding: 0 .22em; font-weight: 600;
+  background: color-mix(in srgb, var(--mc, var(--accent)) 18%, transparent);
+  color: color-mix(in srgb, var(--mc, var(--accent)) 75%, currentColor);
+}
+.mention-menu {
+  position: fixed; z-index: 30; min-width: 204px; max-width: 268px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+  font-family: var(--font-ui); font-size: 13px; color: var(--ink);
+}
+.mention-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; color: inherit;
+  text-align: left; padding: 6px 8px; border-radius: 5px; cursor: pointer;
+}
+.mention-item:hover, .mention-item.on { background: var(--select); }
+.mention-item .av { width: 20px; height: 20px; }
+.mention-item .m-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-item .m-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mention-foot {
+  display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px 2px; margin-top: 2px;
+  border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); user-select: none;
+}
+.mention-chip {
+  position: fixed; z-index: 25; display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px 4px 6px; border-radius: 99px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); box-shadow: var(--shadow);
+  font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.mention-chip:hover { border-color: var(--accent); background: var(--bg); }
+.mention-chip .av { width: 18px; height: 18px; }
+.mention-chip kbd { font: inherit; font-size: 11px; color: var(--muted); margin-left: 2px; }

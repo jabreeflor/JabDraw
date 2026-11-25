@@ -5,6 +5,8 @@
 // Node. A server the app started is stopped when the app quits.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updater;
+
 use std::fs::{self, OpenOptions};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -13,6 +15,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -27,7 +30,7 @@ fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     std::env::var_os("JDRAW_DATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".jdraw"))
@@ -40,7 +43,7 @@ fn home() -> PathBuf {
 /// Apps opened from Finder get a bare PATH, so agent CLIs (claude, codex, pi)
 /// wouldn't be found. Ask the user's login shell for the PATH they really use.
 #[cfg(unix)]
-fn user_path() -> Option<String> {
+pub(crate) fn user_path() -> Option<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let out = Command::new(shell)
         .args(["-ilc", "printf '__JDRAW_PATH__%s__JDRAW_PATH__' \"$PATH\""])
@@ -55,7 +58,7 @@ fn user_path() -> Option<String> {
 }
 
 #[cfg(not(unix))]
-fn user_path() -> Option<String> {
+pub(crate) fn user_path() -> Option<String> {
     None
 }
 
@@ -83,7 +86,7 @@ fn start_server(app: &tauri::AppHandle, port: u16) -> Result<Child, String> {
     cmd.spawn().map_err(|e| format!("Could not start the jdraw server: {e}"))
 }
 
-fn stop_server(app: &tauri::AppHandle) {
+pub(crate) fn stop_server(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<Server>() else { return };
     let Some(mut child) = state.0.lock().unwrap().take() else { return };
     // Ask politely first so the server can flush boards to disk.
@@ -135,8 +138,33 @@ fn open_external(url: &str) {
 
 fn main() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Server(Mutex::new(None)))
+        .manage(updater::UpdaterState::default())
+        .on_menu_event(|app, event| {
+            if event.id() == updater::CHECK_UPDATES_MENU_ID {
+                updater::check_interactive(app.clone());
+            }
+        })
         .setup(|app| {
+            let menu = Menu::default(app.handle())?;
+            let check_item = MenuItem::with_id(
+                app.handle(),
+                updater::CHECK_UPDATES_MENU_ID,
+                "Check for Updates…",
+                true,
+                None::<&str>,
+            )?;
+            #[cfg(target_os = "macos")]
+            if let Ok(items) = menu.items() {
+                if let Some(MenuItemKind::Submenu(app_menu)) = items.first() {
+                    let _ = app_menu.insert(&check_item, 1);
+                }
+            }
+            app.set_menu(menu)?;
+            updater::set_menu_item(app.handle(), check_item);
+            updater::spawn_background_loop(app.handle().clone());
+
             let port = port();
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("jdraw")

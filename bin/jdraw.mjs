@@ -27,7 +27,7 @@ Usage:
   jdraw serve                           Run the server in the foreground
   jdraw open                            Open the canvas in the browser
 
-Options: --board <name> (default: most recently edited), --as <agent name> (or JDRAW_AGENT; e.g. claude, codex, pi)
+Options: --board <name> (default: most recently edited), --as <agent name> (or JDRAW_AGENT; e.g. claude, codex, pi, agy)
 
 Examples:
   jdraw add '{"type":"note","text":"Dock should be to-do oriented, not modes","color":"pink"}'

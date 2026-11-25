@@ -11,10 +11,11 @@ import { Store, validBoard } from './lib/store.mjs';
 import { DATA_DIR } from './lib/paths.mjs';
 import { tools, runTool, GUIDE } from './lib/tools.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
-import { Dispatcher, knownAgents } from './lib/dispatch.mjs';
+import { Dispatcher, knownAgents, config as dispatchConfig } from './lib/dispatch.mjs';
 import { startArtifactServer, serveStatic } from './lib/artifacts.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const PORT = Number(process.env.JDRAW_PORT || 4747);
 const HOST = process.env.JDRAW_HOST || '127.0.0.1';
 const ARTIFACT_PORT = Number(process.env.JDRAW_ARTIFACT_PORT || PORT + 1);
@@ -54,7 +55,9 @@ function agentName(raw) {
   const n = String(raw || '').toLowerCase();
   if (!n) return 'agent';
   if (n.includes('claude')) return 'claude';
+  if (n.includes('opencode')) return 'opencode';
   if (n.includes('codex')) return 'codex';
+  if (n === 'agy' || n.includes('antigravity')) return 'agy';
   if (n === 'pi' || n.startsWith('pi-') || n.includes('pi-coding') || n.includes('pi agent')) return 'pi';
   return n.replace(/[^a-z0-9_-]/g, '').slice(0, 24) || 'agent';
 }
@@ -87,7 +90,7 @@ async function mcpHandle(msg, ctx) {
       return ok({
         protocolVersion: PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'jdraw', version: '0.2.0' },
+        serverInfo: { name: 'jdraw', version: VERSION },
         instructions: GUIDE + `\nThe human views the canvas at http://localhost:${PORT}.`,
       });
     }
@@ -158,7 +161,7 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/state' && req.method === 'GET') {
       const b = store.board(board);
-      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers: knownAgents(), artifactPort: ARTIFACT_PORT, meta: b.meta });
+      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers: knownAgents(), defaultAccess: dispatchConfig().access, artifactPort: ARTIFACT_PORT, meta: b.meta });
     }
 
     if (p === '/api/boards') return send(res, 200, { boards: store.listBoards(), default: store.defaultBoard() });
@@ -180,10 +183,10 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { version: r.version });
     }
 
-    if (p === '/api/tasks' && req.method === 'GET') return send(res, 200, { tasks: store.taskList(board), launchers: knownAgents() });
+    if (p === '/api/tasks' && req.method === 'GET') return send(res, 200, { tasks: store.taskList(board), launchers: knownAgents(), defaultAccess: dispatchConfig().access });
     if (p === '/api/tasks' && req.method === 'POST') {
       const body = await readJson(req);
-      try { return send(res, 200, store.createTask(board, { agent: body.agent, prompt: body.prompt, targets: body.targets || [], by: 'you', dispatch: body.dispatch !== false })); }
+      try { return send(res, 200, store.createTask(board, { agent: body.agent, prompt: body.prompt, targets: body.targets || [], by: 'you', dispatch: body.dispatch !== false, access: body.access })); }
       catch (e) { return send(res, 400, { error: e.message }); }
     }
     let m;
