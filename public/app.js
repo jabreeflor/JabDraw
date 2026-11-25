@@ -54,6 +54,7 @@ const S = {
   tasks: new Map(),
   launchers: ['claude', 'codex', 'pi', 'opencode', 'agy'],
   defaultAccess: 'full',
+  clipboard: null,
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -586,6 +587,9 @@ function connect() {
       const els = ev.ids.map((id) => S.elements.get(id)).filter(Boolean);
       if (els.length) { fitTo(boundsOf(els), 1.25); setTimeout(() => flash(ev.ids, ev.author), 400); toast(`${ev.author} wants you to look at this`); }
     } else if (ev.type === 'agents') { S.agents = ev.agents; renderAgents(); }
+    else if (ev.type === 'boards') { renderBoards(ev.boards); }
+    else if (ev.type === 'board-renamed' && ev.from === BOARD && ev.to) { location.search = `?board=${encodeURIComponent(ev.to)}`; }
+    else if (ev.type === 'board-deleted' && ev.board === BOARD) { location.search = `?board=${encodeURIComponent(ev.next || 'main')}`; }
     else if (ev.type === 'task') onTask(ev.task, ev.created);
     else if (ev.type === 'task-deleted') { S.tasks.delete(ev.id); if (S.thread === ev.id) { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; } renderTasks(); renderAgents(); refreshWorking(); for (const [id, n] of nodes) { const el = S.elements.get(id); if (el) renderTaskPill(n, el); } }
   };
@@ -841,8 +845,9 @@ function stackGroups(items) {
     }
     if (best) parent.set(e.id, best);
   }
+  const byId = new Map(items.map((e) => [e.id, e]));
   const kids = new Map();
-  for (const [id, p] of parent) (kids.get(p.id) || kids.set(p.id, []).get(p.id)).push(S.elements.get(id));
+  for (const [id, p] of parent) (kids.get(p.id) || kids.set(p.id, []).get(p.id)).push(byId.get(id));
   // A stack reads as one heading with its whole column as bullets beneath it.
   const descendants = (e) => (kids.get(e.id) || []).flatMap((k) => [k, ...descendants(k)]);
   return items.filter((e) => !parent.has(e.id)).map((root) => ({
@@ -1006,6 +1011,37 @@ async function copyText(text) {
   const ta = Object.assign(document.createElement('textarea'), { value: text });
   ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); ta.select();
   const ok = document.execCommand('copy'); ta.remove(); return ok;
+}
+function buildBoardMarkdown(all) {
+  const els = all.filter((e) => !(e.type === 'arrow' || e.type === 'draw') || e.text);
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const endName = (x) => { const t = x?.id && byId.get(x.id); return t ? clip(textLines(t)[0] || TYPE_NAME[t.type], 32) : 'a point'; };
+  const first = (e) => (e.type === 'arrow' ? `${endName(e.from)} → ${endName(e.to)}` : textLines(e)[0]) || TYPE_NAME[e.type] || e.type;
+  const doc = buildDoc(els);
+  const md = [];
+  const bullets = (nodes, depth) => {
+    for (const n of nodes) {
+      const f = first(n.el), r = restOf(n.el);
+      md.push(`${'  '.repeat(depth)}- **${f}**${r ? ` ${r}` : ''}`);
+      bullets(n.kids, depth + 1);
+    }
+  };
+  if (doc.title) md.push(`# ${textLines(doc.title).join(' ')}`);
+  if (doc.lede) md.push('', textLines(doc.lede).join(' '));
+  let prevLine = false;
+  for (const n of doc.nodes) {
+    const e = n.el, f = first(e), r = restOf(e);
+    if (isLine(n)) {
+      if (!prevLine) md.push('');
+      prevLine = true;
+      md.push(e.type === 'arrow' ? `- ${f}${r ? `: ${r}` : ''}` : `- ${f} (${TYPE_NAME[e.type]})`);
+      continue;
+    }
+    prevLine = false;
+    md.push('', `## ${f}`, ...(r ? ['', r] : []), '');
+    bullets(n.kids, 0);
+  }
+  return md.join('\n').replace(/\n{3,}/g, '\n\n').trim() + (md.length ? '\n' : '');
 }
 $('#sbCopyMd').onclick = async () => {
   outlineSig = ''; renderOutline();
@@ -1182,25 +1218,31 @@ function startEdit(id, isNew = false) {
 }
 
 function duplicate(ids, offset = 24) {
-  copyElements(ids.map((id) => S.elements.get(id)).filter(Boolean), offset);
+  copyElements(ids.map((id) => S.elements.get(id)).filter(Boolean), offset, offset);
 }
-function copyElements(els, offset) {
+function copyElements(els, dx = 24, dy = dx) {
   const map = new Map();
   for (const el of els) map.set(el.id, uid());
   let z = maxZ();
   const copies = els.map((el) => {
     const c = { ...clone(el), id: map.get(el.id), author: 'you', editedBy: undefined, createdAt: Date.now(), z: ++z };
     delete c.editedBy;
-    if (c.type === 'draw') c.points = c.points.map(([x, y]) => [x + offset, y + offset]);
+    if (c.type === 'draw') c.points = c.points.map(([x, y]) => [x + dx, y + dy]);
     else if (c.type === 'arrow') {
       for (const k of ['from', 'to']) {
         if (c[k].id) c[k] = map.has(c[k].id) ? { id: map.get(c[k].id) } : c[k];
-        else c[k] = { x: c[k].x + offset, y: c[k].y + offset };
+        else c[k] = { x: c[k].x + dx, y: c[k].y + dy };
       }
-    } else { c.x += offset; c.y += offset; }
+    } else { c.x += dx; c.y += dy; }
     return c;
   });
   addElements(copies);
+}
+function pasteElementsAt(els, at) {
+  if (!els.length) return;
+  const b = boundsOf(els);
+  if (!b) return copyElements(els, 32, 32);
+  copyElements(els, Math.round(at.x - (b.x + b.w / 2)), Math.round(at.y - (b.y + b.h / 2)));
 }
 
 // ---------------------------------------------------------------------------- pointer
@@ -1415,6 +1457,7 @@ stage.addEventListener('wheel', (e) => {
 // ---------------------------------------------------------------------------- keyboard
 const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', f: 'frame' };
 addEventListener('keydown', (e) => {
+  if (typeof handleCtxMenuKey === 'function' && handleCtxMenuKey(e)) return;
   if (S.editing || e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], dialog')) return;
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (e.key === ' ' && !S.space) { S.space = true; stage.classList.add('panning', 'passive'); e.preventDefault(); return; }
@@ -1451,16 +1494,34 @@ addEventListener('keyup', (e) => {
 
 // ---------------------------------------------------------------------------- clipboard & drop
 const CLIP_PREFIX = 'jdraw-elements:';
+function copySelection(ids) {
+  const els = ids.map((id) => clone(S.elements.get(id))).filter(Boolean);
+  if (!els.length) return;
+  S.clipboard = els;
+  copyText(CLIP_PREFIX + JSON.stringify(els));
+  toast(`Copied ${els.length === 1 ? describe(els[0]) : `${els.length} elements`}`);
+}
+function cutSelection(ids) {
+  const els = ids.map((id) => clone(S.elements.get(id))).filter(Boolean);
+  if (!els.length) return;
+  S.clipboard = els;
+  copyText(CLIP_PREFIX + JSON.stringify(els));
+  deleteElements(ids);
+  toast(`Cut ${els.length === 1 ? describe(els[0]) : `${els.length} elements`}`);
+}
 addEventListener('copy', (e) => {
   if (S.editing || !S.selection.size || document.getSelection().toString()) return;
   e.preventDefault();
-  const els = [...S.selection].map((id) => clone(S.elements.get(id)));
+  const els = [...S.selection].map((id) => clone(S.elements.get(id))).filter(Boolean);
+  S.clipboard = els;
   e.clipboardData.setData('text/plain', CLIP_PREFIX + JSON.stringify(els));
 });
 addEventListener('cut', (e) => {
   if (S.editing || !S.selection.size) return;
   e.preventDefault();
-  e.clipboardData.setData('text/plain', CLIP_PREFIX + JSON.stringify([...S.selection].map((id) => clone(S.elements.get(id)))));
+  const els = [...S.selection].map((id) => clone(S.elements.get(id))).filter(Boolean);
+  S.clipboard = els;
+  e.clipboardData.setData('text/plain', CLIP_PREFIX + JSON.stringify(els));
   deleteElements([...S.selection]);
 });
 
@@ -1498,6 +1559,38 @@ function embedUrl(u) {
   } catch { return u; }
 }
 
+function pasteTextAt(text, at, useCenter = false) {
+  if (!text) return false;
+  if (text.startsWith(CLIP_PREFIX)) {
+    try {
+      const els = JSON.parse(text.slice(CLIP_PREFIX.length));
+      if (useCenter) pasteElementsAt(els, at);
+      else copyElements(els, 32, 32);
+      return true;
+    } catch { toast('Could not paste'); return false; }
+  }
+  const c = at, t = text.trim();
+  // A pasted link becomes a live embed; pasted HTML becomes a running artifact.
+  if (/^https?:\/\/\S+$/.test(t)) {
+    if (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(t)) addElements([newEl('video', { x: Math.round(c.x - 320), y: Math.round(c.y - 180), w: 640, h: 360, src: t, controls: true })]);
+    else addElements([newEl('embed', { x: Math.round(c.x - 512), y: Math.round(c.y - 360), w: 1024, h: 720, url: embedUrl(t), text: t })]);
+    return true;
+  }
+  if (/^<(!doctype|html|svg|div|body|style|script|main|section)/i.test(t)) {
+    addElements([newEl('html', { x: Math.round(c.x - 400), y: Math.round(c.y - 300), w: 800, h: 600, html: t, text: 'Pasted HTML' })]);
+    return true;
+  }
+  addElements([newEl('note', { x: Math.round(c.x - 110), y: Math.round(c.y - 90), w: 220, h: 180, color: 'yellow', text })]);
+  return true;
+}
+async function pasteAt(at) {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); } catch {}
+  if (text) return pasteTextAt(text, at, true);
+  if (S.clipboard?.length) return pasteElementsAt(S.clipboard, at);
+  toast('Nothing to paste');
+}
+
 addEventListener('paste', async (e) => {
   if (S.editing || e.target.closest?.('input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]')) return;
   const files = [...e.clipboardData.files].filter(isMedia);
@@ -1505,22 +1598,7 @@ addEventListener('paste', async (e) => {
   const text = e.clipboardData.getData('text/plain');
   if (!text) return;
   e.preventDefault();
-  if (text.startsWith(CLIP_PREFIX)) {
-    try {
-      copyElements(JSON.parse(text.slice(CLIP_PREFIX.length)), 32);
-    } catch { toast('Could not paste'); }
-    return;
-  }
-  const c = viewCenter(), t = text.trim();
-  // A pasted link becomes a live embed; pasted HTML becomes a running artifact.
-  if (/^https?:\/\/\S+$/.test(t)) {
-    if (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(t)) return addElements([newEl('video', { x: Math.round(c.x - 320), y: Math.round(c.y - 180), w: 640, h: 360, src: t, controls: true })]);
-    return addElements([newEl('embed', { x: Math.round(c.x - 512), y: Math.round(c.y - 360), w: 1024, h: 720, url: embedUrl(t), text: t })]);
-  }
-  if (/^<(!doctype|html|svg|div|body|style|script|main|section)/i.test(t)) {
-    return addElements([newEl('html', { x: Math.round(c.x - 400), y: Math.round(c.y - 300), w: 800, h: 600, html: t, text: 'Pasted HTML' })]);
-  }
-  addElements([newEl('note', { x: Math.round(c.x - 110), y: Math.round(c.y - 90), w: 220, h: 180, color: 'yellow', text })]);
+  pasteTextAt(text, viewCenter(), false);
 });
 
 stage.addEventListener('dragover', (e) => e.preventDefault());
@@ -2024,3 +2102,529 @@ function refreshWorking() {
   }
 }
 setInterval(refreshWorking, 1000);
+
+// ---------------------------------------------------------------------------- board dialogs & management
+const BOARD_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+function promptBoardName({ title, desc = '', initial = '', okLabel = 'Save', disallow = [] }) {
+  return new Promise((resolve) => {
+    const dlg = $('#boardPromptDialog'), form = $('#boardPromptForm'), input = $('#boardPromptInput'), err = $('#boardPromptErr');
+    $('#boardPromptTitle').textContent = title;
+    $('#boardPromptDesc').textContent = desc;
+    $('#boardPromptDesc').hidden = !desc;
+    $('#boardPromptOk').textContent = okLabel;
+    input.value = initial;
+    err.hidden = true;
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      form.removeEventListener('submit', onSubmit);
+      $('#boardPromptCancel').removeEventListener('click', onCancel);
+      dlg.removeEventListener('close', onClose);
+      resolve(val);
+    };
+    const onCancel = () => { dlg.close('cancel'); finish(null); };
+    const onClose = () => finish(null);
+    const onSubmit = (e) => {
+      e.preventDefault();
+      const v = input.value.trim().replace(/\s+/g, '-');
+      if (!BOARD_NAME_RE.test(v)) {
+        err.textContent = 'Use letters, numbers, - and _ (1–64 chars).';
+        err.hidden = false; input.focus(); return;
+      }
+      if (disallow.includes(v)) {
+        err.textContent = `Board "${v}" already exists.`;
+        err.hidden = false; input.focus(); return;
+      }
+      dlg.close('ok');
+      finish(v);
+    };
+    form.addEventListener('submit', onSubmit);
+    $('#boardPromptCancel').addEventListener('click', onCancel);
+    dlg.addEventListener('close', onClose);
+    dlg.showModal();
+    input.focus();
+    input.select();
+  });
+}
+
+function confirmAction({ title, body, okLabel = 'Confirm', danger = true }) {
+  return new Promise((resolve) => {
+    const dlg = $('#confirmDialog'), ok = $('#confirmOk');
+    $('#confirmTitle').textContent = title;
+    $('#confirmBody').textContent = body;
+    ok.textContent = okLabel;
+    ok.classList.toggle('danger-btn', danger);
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+    dlg.showModal();
+    ok.focus();
+  });
+}
+
+async function createNewBoardPrompt() {
+  const name = await promptBoardName({ title: 'New board', desc: 'Use letters, numbers, - and _.', okLabel: 'Create', disallow: S.boards || [] });
+  if (name) openBoard(name);
+}
+
+async function renameBoardFlow(name) {
+  const next = await promptBoardName({
+    title: 'Rename board',
+    desc: `Rename "${name}" to:`,
+    initial: name,
+    okLabel: 'Rename',
+    disallow: (S.boards || []).filter((b) => b !== name),
+  });
+  if (!next || next === name) return;
+  const r = await fetch('/api/boards/rename', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from: name, to: next }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  for (const prefix of ['cam:', 'jdraw:sbfilters:']) {
+    const v = localStorage.getItem(`${prefix}${name}`);
+    if (v !== null) { localStorage.setItem(`${prefix}${next}`, v); localStorage.removeItem(`${prefix}${name}`); }
+  }
+  if (name === BOARD) return openBoard(r.board);
+  renderBoards(r.boards);
+  toast(`Renamed "${name}" to "${r.board}"`);
+}
+
+async function duplicateBoardFlow(name) {
+  const r = await fetch('/api/boards/duplicate', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from: name }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  renderBoards(r.boards);
+  toast(`Duplicated as "${r.board}"`, () => openBoard(r.board));
+}
+
+async function clearBoardFlow(name) {
+  if (name === BOARD) {
+    if (!S.elements.size) return toast('Board is already empty');
+    const n = S.elements.size;
+    const ok = await confirmAction({
+      title: `Clear "${name}"?`,
+      body: `Remove all ${n} ${n === 1 ? 'element' : 'elements'} from this board. You can undo this with ${IS_MAC ? '⌘Z' : 'Ctrl+Z'}.`,
+      okLabel: 'Clear board',
+    });
+    if (!ok) return;
+    deleteElements([...S.elements.keys()]);
+    toast(`Cleared "${name}" (${IS_MAC ? '⌘Z' : 'Ctrl+Z'} to undo)`);
+    return;
+  }
+  const ok = await confirmAction({
+    title: `Clear "${name}"?`,
+    body: `Remove all elements from "${name}".`,
+    okLabel: 'Clear board',
+  });
+  if (!ok) return;
+  const r = await fetch('/api/boards/clear', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ board: name, clientId: CLIENT_ID }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  toast(r.deleted ? `Cleared ${r.deleted} ${r.deleted === 1 ? 'element' : 'elements'} from "${name}"` : `"${name}" was already empty`);
+}
+
+async function deleteBoardFlow(name) {
+  const ok = await confirmAction({
+    title: `Delete "${name}"?`,
+    body: 'This permanently deletes the board and all of its elements.',
+    okLabel: 'Delete board',
+  });
+  if (!ok) return;
+  const r = await fetch('/api/boards/delete', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ board: name }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  localStorage.removeItem(`cam:${name}`);
+  localStorage.removeItem(`jdraw:sbfilters:${name}`);
+  if (name === BOARD) {
+    location.search = `?board=${encodeURIComponent(r.next || 'main')}`;
+    return;
+  }
+  renderBoards(r.boards);
+  toast(`Deleted "${name}"`);
+}
+
+async function copyBoardMarkdown(name = BOARD) {
+  let md;
+  if (name === BOARD) {
+    md = buildBoardMarkdown([...S.elements.values()]);
+  } else {
+    const r = await fetch(`/api/state?board=${encodeURIComponent(name)}`).then((x) => x.json()).catch((e) => ({ error: e.message }));
+    if (r.error) return toast(r.error);
+    md = buildBoardMarkdown(r.elements || []);
+  }
+  if (!md.trim()) return toast(`"${name}" has nothing to copy`);
+  toast(await copyText(md) ? `Copied "${name}" as Markdown` : 'Could not copy to the clipboard');
+}
+
+// ---------------------------------------------------------------------------- right-click context menu
+const MOD_KBD = IS_MAC ? '⌘' : 'Ctrl+';
+const SHIFT_KBD = IS_MAC ? '⇧' : 'Shift+';
+const DEL_KBD = IS_MAC ? '⌫' : 'Del';
+const CTX_ICON = {
+  ...TYPE_ICON,
+  at: '<circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.5 6.9"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  shapes: '<rect x="3.5" y="10.5" width="9" height="9" rx="1.5"/><circle cx="15.5" cy="8.5" r="4.5"/>',
+  paste: '<rect x="8" y="4" width="8" height="4" rx="1"/><path d="M8 6H6a2 2 0 00-2 2v11a2 2 0 002 2h12a2 2 0 002-2V8a2 2 0 00-2-2h-2"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/>',
+  cut: '<circle cx="6.5" cy="17.5" r="2.5"/><circle cx="6.5" cy="6.5" r="2.5"/><path d="M8.5 8.5L19 19M8.5 15.5L19 5"/>',
+  dup: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>',
+  redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/>',
+  selectAll: '<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3"/><path d="M9 12l2 2 4-4"/>',
+  front: '<rect x="9" y="3" width="12" height="12" rx="2"/><path d="M15 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-8a2 2 0 012-2h4"/>',
+  back: '<rect x="3" y="9" width="12" height="12" rx="2"/><path d="M9 9V5a2 2 0 012-2h8a2 2 0 012 2v8a2 2 0 01-2 2h-4"/>',
+  fit: '<path d="M4 9V5a1 1 0 011-1h4M20 9V5a1 1 0 00-1-1h-4M4 15v4a1 1 0 001 1h4M20 15v4a1 1 0 01-1 1h-4"/>',
+  zoom: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  map: '<path d="M9 4.5L3.5 6.5v13l5.5-2 6 2 5.5-2v-13l-5.5 2z"/><path d="M9 4.5v13M15 6.5v13"/>',
+  board: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/>',
+  edit: '<path d="M4 20h4l11-11-4-4L4 16v4z"/>',
+  ref: '<path d="M10 14l4-4M8.5 11.5l-2 2a3 3 0 004.2 4.2l2-2M15.5 12.5l2-2a3 3 0 00-4.2-4.2l-2 2"/>',
+  md: '<path d="M5 4h10l4 4v12a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1z"/><path d="M8 13h8M8 17h5"/>',
+  clear: '<path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12"/><path d="M10 11v6M14 11v6"/>',
+  trash: '<path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12"/>',
+  open: '<path d="M14 5h5v5M19 5l-9 9M10 7H6a2 2 0 00-2 2v9a2 2 0 002 2h9a2 2 0 002-2v-4"/>',
+};
+
+const ctxMenu = $('#ctxMenu'), ctxSubmenu = $('#ctxSubmenu');
+const CTX = { open: false, items: [], subItems: [], subParentIdx: -1, active: 'main', idx: -1, subIdx: -1, subTimer: 0 };
+
+function renderMenuList(box, items, prefix) {
+  box.innerHTML = items.map((it, i) => {
+    if (it.sep) return '<div class="ctx-sep" role="separator"></div>';
+    if (it.head) return `<div class="ctx-head">${esc(it.head)}</div>`;
+    const cls = `ctx-item${it.accent ? ' accent' : ''}${it.danger ? ' danger' : ''}`;
+    const lead = it.avatar ? avatar(it.avatar) : it.icon ? `<svg viewBox="0 0 24 24">${it.icon}</svg>` : '';
+    const right = [
+      it.meta ? `<span class="ctx-meta">${esc(it.meta)}</span>` : '',
+      it.check ? '<span class="ctx-check">✓</span>' : '',
+      it.kbd ? `<kbd class="ctx-kbd">${esc(it.kbd)}</kbd>` : '',
+      it.submenu ? '<span class="ctx-chev">▸</span>' : '',
+    ].join('');
+    return `<button type="button" class="${cls}" role="menuitem" data-act="${esc(it.id || '')}" data-${prefix}-idx="${i}"${it.disabled ? ' disabled' : ''}${it.submenu ? ' aria-haspopup="menu"' : ''}>${lead}<span class="ctx-lbl">${esc(it.label)}</span>${right}</button>`;
+  }).join('');
+}
+
+function clampMenuPos(box, x, y) {
+  box.style.left = '0px'; box.style.top = '0px';
+  const w = box.offsetWidth || 220, h = box.offsetHeight || 200;
+  const left = Math.max(8, Math.min(x, innerWidth - w - 8));
+  const top = Math.max(8, Math.min(y, innerHeight - h - 8));
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
+}
+
+function syncCtxHighlight() {
+  for (const b of ctxMenu.querySelectorAll('.ctx-item')) {
+    const i = Number(b.dataset.mIdx);
+    b.classList.toggle('on', i === CTX.idx || i === CTX.subParentIdx);
+  }
+  for (const b of ctxSubmenu.querySelectorAll('.ctx-item')) {
+    b.classList.toggle('on', CTX.active === 'sub' && Number(b.dataset.sIdx) === CTX.subIdx);
+  }
+}
+
+function closeSubmenu() {
+  clearTimeout(CTX.subTimer); CTX.subTimer = 0;
+  CTX.subItems = []; CTX.subParentIdx = -1; CTX.subIdx = -1; CTX.active = 'main';
+  ctxSubmenu.hidden = true;
+  syncCtxHighlight();
+}
+
+function openSubmenu(parentIdx, focusFirst = false) {
+  clearTimeout(CTX.subTimer); CTX.subTimer = 0;
+  const item = CTX.items[parentIdx];
+  if (!item?.submenu?.length) { closeSubmenu(); return; }
+  CTX.subItems = item.submenu;
+  CTX.subParentIdx = parentIdx;
+  CTX.subIdx = focusFirst ? nextEnabled(item.submenu, -1, 1) : -1;
+  CTX.active = focusFirst ? 'sub' : 'main';
+  renderMenuList(ctxSubmenu, item.submenu, 's');
+  ctxSubmenu.hidden = false;
+  const parentBtn = ctxMenu.querySelector(`[data-m-idx="${parentIdx}"]`);
+  const pr = parentBtn ? parentBtn.getBoundingClientRect() : ctxMenu.getBoundingClientRect();
+  const sw = ctxSubmenu.offsetWidth || 190, sh = ctxSubmenu.offsetHeight || 160;
+  let left = pr.right + 4;
+  if (left + sw > innerWidth - 8) left = Math.max(8, pr.left - sw - 4);
+  const top = Math.max(8, Math.min(pr.top - 4, innerHeight - sh - 8));
+  ctxSubmenu.style.left = `${Math.round(left)}px`;
+  ctxSubmenu.style.top = `${Math.round(top)}px`;
+  syncCtxHighlight();
+}
+
+function closeCtxMenu() {
+  if (!CTX.open) return;
+  CTX.open = false; CTX.items = []; CTX.idx = -1;
+  closeSubmenu();
+  ctxMenu.hidden = true;
+}
+
+function openCtxMenu(x, y, items) {
+  closeCtxMenu();
+  CTX.open = true;
+  CTX.items = items;
+  CTX.idx = -1;
+  CTX.active = 'main';
+  renderMenuList(ctxMenu, items, 'm');
+  ctxMenu.hidden = false;
+  clampMenuPos(ctxMenu, x, y);
+  syncCtxHighlight();
+}
+
+function nextEnabled(items, cur, delta) {
+  const enabled = items.map((it, i) => (!it.sep && !it.head && !it.disabled ? i : -1)).filter((i) => i >= 0);
+  if (!enabled.length) return -1;
+  const pos = enabled.indexOf(cur);
+  if (pos < 0) return delta > 0 ? enabled[0] : enabled[enabled.length - 1];
+  return enabled[(pos + delta + enabled.length) % enabled.length];
+}
+
+function runCtxItem(item, parentIdx) {
+  if (!item || item.disabled) return;
+  if (item.action) {
+    const fn = item.action;
+    closeCtxMenu();
+    fn();
+  } else if (item.submenu && parentIdx !== undefined) {
+    openSubmenu(parentIdx, true);
+  }
+}
+
+function handleCtxMenuKey(e) {
+  if (!CTX.open) return false;
+  if (e.key === 'Escape') { e.preventDefault(); closeCtxMenu(); return true; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const d = e.key === 'ArrowDown' ? 1 : -1;
+    if (CTX.active === 'sub') CTX.subIdx = nextEnabled(CTX.subItems, CTX.subIdx, d);
+    else { CTX.idx = nextEnabled(CTX.items, CTX.idx, d); if (CTX.subParentIdx !== CTX.idx) closeSubmenu(); }
+    syncCtxHighlight();
+    return true;
+  }
+  if (e.key === 'ArrowRight' && CTX.active === 'main' && CTX.items[CTX.idx]?.submenu) {
+    e.preventDefault(); openSubmenu(CTX.idx, true); return true;
+  }
+  if (e.key === 'ArrowLeft' && CTX.active === 'sub') {
+    e.preventDefault(); closeSubmenu(); return true;
+  }
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    if (CTX.active === 'sub') runCtxItem(CTX.subItems[CTX.subIdx]);
+    else runCtxItem(CTX.items[CTX.idx], CTX.idx);
+    return true;
+  }
+  return false;
+}
+
+for (const box of [ctxMenu, ctxSubmenu]) {
+  box.addEventListener('mousedown', (e) => e.preventDefault());
+  box.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+ctxMenu.addEventListener('pointermove', (e) => {
+  const b = e.target.closest('.ctx-item'); if (!b) return;
+  const i = Number(b.dataset.mIdx);
+  if (i === CTX.idx && CTX.active === 'main') return;
+  if (CTX.subParentIdx >= 0 && i === CTX.subParentIdx) {
+    clearTimeout(CTX.subTimer); CTX.subTimer = 0;
+    CTX.idx = i; CTX.active = 'main';
+    syncCtxHighlight();
+    return;
+  }
+  const apply = () => {
+    CTX.idx = i; CTX.active = 'main';
+    if (CTX.items[i]?.submenu) openSubmenu(i, false);
+    else closeSubmenu();
+    syncCtxHighlight();
+  };
+  if (CTX.subParentIdx >= 0) {
+    clearTimeout(CTX.subTimer);
+    CTX.subTimer = setTimeout(apply, 180);
+  } else apply();
+});
+ctxMenu.addEventListener('click', (e) => {
+  const b = e.target.closest('.ctx-item'); if (!b) return;
+  clearTimeout(CTX.subTimer); CTX.subTimer = 0;
+  const i = Number(b.dataset.mIdx);
+  runCtxItem(CTX.items[i], i);
+});
+ctxSubmenu.addEventListener('pointerenter', () => { clearTimeout(CTX.subTimer); CTX.subTimer = 0; });
+ctxSubmenu.addEventListener('pointermove', (e) => {
+  clearTimeout(CTX.subTimer); CTX.subTimer = 0;
+  const b = e.target.closest('.ctx-item'); if (!b) return;
+  const i = Number(b.dataset.sIdx);
+  CTX.active = 'sub'; CTX.subIdx = i;
+  syncCtxHighlight();
+});
+ctxSubmenu.addEventListener('click', (e) => {
+  const b = e.target.closest('.ctx-item'); if (!b) return;
+  runCtxItem(CTX.subItems[Number(b.dataset.sIdx)]);
+});
+
+addEventListener('pointerdown', (e) => {
+  if (!CTX.open) return;
+  if (e.target.closest('#ctxMenu, #ctxSubmenu')) return;
+  closeCtxMenu();
+  if (e.button === 0 && e.target.closest('#stage')) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+addEventListener('blur', closeCtxMenu);
+addEventListener('resize', closeCtxMenu);
+stage.addEventListener('wheel', closeCtxMenu, { passive: true });
+
+// ---- menu builders ----
+function addAtPoint(type, w) {
+  if (type === 'note' || type === 'text') {
+    const el = type === 'note'
+      ? newEl('note', { x: Math.round(w.x - 110), y: Math.round(w.y - 90), w: 220, h: 180, color: 'yellow', text: '' })
+      : newEl('text', { x: Math.round(w.x), y: Math.round(w.y - 14), w: 320, h: 30, fontSize: 20, text: '' });
+    S.elements.set(el.id, el); renderAll();
+    S.selection = new Set([el.id]);
+    setTool('select');
+    startEditNew(el);
+    return;
+  }
+  const def = { rect: [200, 120], ellipse: [160, 160], frame: [1280, 800] }[type];
+  if (!def) return;
+  const el = newEl(type, {
+    x: Math.round(w.x - (type === 'frame' ? 0 : def[0] / 2)),
+    y: Math.round(w.y - (type === 'frame' ? 0 : def[1] / 2)),
+    w: def[0], h: def[1], color: 'white',
+    ...(type === 'frame' ? { text: 'Frame' } : {}),
+  });
+  addElements([el]);
+  setTool('select');
+}
+
+function copyReference(ids) {
+  const text = `On the jdraw canvas (board "${BOARD}"), look at: ${ids.map((id) => `${id} (${describe(S.elements.get(id))})`).join(', ')}`;
+  copyText(text).then((ok) => toast(ok ? 'Reference copied. Paste it to your agent.' : 'Could not copy to the clipboard'));
+}
+
+function tagAgentMenuItem(ids) {
+  const n = ids.length;
+  const label = n ? `Tag agent (${n} selected)…` : 'Tag agent…';
+  const agents = taggableAgents();
+  const submenu = [
+    { id: 'tag-dialog', label: 'Choose agent & prompt…', icon: CTX_ICON.at, action: () => openTag(ids) },
+    ...(agents.length ? [
+      { sep: true },
+      ...agents.map((name) => {
+        const busy = [...S.tasks.values()].filter((t) => t.agent === name && ACTIVE.includes(t.status)).length;
+        return { id: `tag-${name}`, label: `@${name}`, avatar: name, meta: busy ? `${busy} working` : '', action: () => openTag(ids, name) };
+      }),
+    ] : []),
+  ];
+  return { id: 'tag', label, icon: CTX_ICON.at, kbd: '@', accent: true, action: () => openTag(ids), submenu };
+}
+
+function boardSubmenuItems(name) {
+  const isCurrent = name === BOARD;
+  return [
+    { id: 'board-new', label: 'New board…', icon: CTX_ICON.plus, action: createNewBoardPrompt },
+    { id: 'board-rename', label: 'Rename board…', icon: CTX_ICON.edit, action: () => renameBoardFlow(name) },
+    { id: 'board-duplicate', label: 'Duplicate board', icon: CTX_ICON.dup, action: () => duplicateBoardFlow(name) },
+    { id: 'board-md', label: 'Copy as Markdown', icon: CTX_ICON.md, disabled: isCurrent && !S.elements.size, action: () => copyBoardMarkdown(name) },
+    { sep: true },
+    { id: 'board-clear', label: 'Clear board', icon: CTX_ICON.clear, danger: true, disabled: isCurrent && !S.elements.size, action: () => clearBoardFlow(name) },
+    { id: 'board-delete', label: 'Delete board…', icon: CTX_ICON.trash, danger: true, action: () => deleteBoardFlow(name) },
+  ];
+}
+
+function selectionMenuItems(ids, w) {
+  const single = ids.length === 1 ? S.elements.get(ids[0]) : null;
+  const canEdit = single && single.type !== 'arrow' && single.type !== 'draw';
+  return [
+    { head: single ? describe(single) : `${ids.length} elements selected` },
+    tagAgentMenuItem(ids),
+    { id: 'copy-ref', label: 'Copy reference', icon: CTX_ICON.ref, action: () => copyReference(ids) },
+    { sep: true },
+    ...(canEdit ? [{ id: 'edit', label: 'Edit text', icon: CTX_ICON.edit, kbd: '↵', action: () => startEdit(single.id) }] : []),
+    { id: 'dup', label: 'Duplicate', icon: CTX_ICON.dup, kbd: `${MOD_KBD}D`, action: () => duplicate(ids) },
+    { id: 'copy', label: 'Copy', icon: CTX_ICON.copy, kbd: `${MOD_KBD}C`, action: () => copySelection(ids) },
+    { id: 'cut', label: 'Cut', icon: CTX_ICON.cut, kbd: `${MOD_KBD}X`, action: () => cutSelection(ids) },
+    { id: 'paste', label: 'Paste here', icon: CTX_ICON.paste, kbd: `${MOD_KBD}V`, action: () => pasteAt(w) },
+    { sep: true },
+    { id: 'front', label: 'Bring to front', icon: CTX_ICON.front, kbd: ']', action: () => { let z = maxZ(); updateElements(ids, (el) => { el.z = ++z; }); } },
+    { id: 'back', label: 'Send to back', icon: CTX_ICON.back, kbd: '[', action: () => { let z = minZ(); updateElements(ids, (el) => { el.z = --z; }); } },
+    { id: 'zoom-sel', label: 'Zoom to selection', icon: CTX_ICON.fit, action: () => fitTo(boundsOf(ids.map((id) => S.elements.get(id)).filter(Boolean)), 1.25) },
+    { sep: true },
+    { id: 'del', label: 'Delete', icon: CTX_ICON.trash, kbd: DEL_KBD, danger: true, action: () => deleteElements(ids) },
+  ];
+}
+
+function canvasMenuItems(w) {
+  const selIds = [...S.selection].filter((id) => S.elements.has(id));
+  return [
+    { id: 'add-note', label: 'Add sticky note', icon: CTX_ICON.note, kbd: 'N', action: () => addAtPoint('note', w) },
+    { id: 'add-text', label: 'Add text', icon: CTX_ICON.text, kbd: 'T', action: () => addAtPoint('text', w) },
+    {
+      id: 'add-shape', label: 'Add shape', icon: CTX_ICON.shapes,
+      submenu: [
+        { id: 'add-rect', label: 'Rectangle', icon: CTX_ICON.rect, kbd: 'R', action: () => addAtPoint('rect', w) },
+        { id: 'add-ellipse', label: 'Ellipse', icon: CTX_ICON.ellipse, kbd: 'O', action: () => addAtPoint('ellipse', w) },
+        { id: 'add-frame', label: 'Frame', icon: CTX_ICON.frame, kbd: 'F', action: () => addAtPoint('frame', w) },
+      ],
+    },
+    { sep: true },
+    { id: 'paste', label: 'Paste here', icon: CTX_ICON.paste, kbd: `${MOD_KBD}V`, action: () => pasteAt(w) },
+    { id: 'undo', label: 'Undo', icon: CTX_ICON.undo, kbd: `${MOD_KBD}Z`, disabled: !S.undo.length, action: () => undoRedo(false) },
+    { id: 'redo', label: 'Redo', icon: CTX_ICON.redo, kbd: `${SHIFT_KBD}${MOD_KBD}Z`, disabled: !S.redo.length, action: () => undoRedo(true) },
+    { id: 'select-all', label: 'Select all', icon: CTX_ICON.selectAll, kbd: `${MOD_KBD}A`, disabled: !S.elements.size, action: () => { S.selection = new Set(S.elements.keys()); renderSelection(); sendPresence(); } },
+    { sep: true },
+    tagAgentMenuItem(selIds),
+    { id: 'copy-md', label: 'Copy as Markdown', icon: CTX_ICON.md, disabled: !S.elements.size, action: () => copyBoardMarkdown(BOARD) },
+    { sep: true },
+    { id: 'zoom-fit', label: 'Zoom to fit', icon: CTX_ICON.fit, kbd: `${SHIFT_KBD}1`, action: () => fitTo(boundsOf([...S.elements.values()])) },
+    { id: 'zoom-100', label: 'Reset zoom (100%)', icon: CTX_ICON.zoom, kbd: `${MOD_KBD}0`, action: () => zoomAt(innerWidth / 2, innerHeight / 2, 1 / S.cam.z) },
+    { id: 'toggle-minimap', label: 'Minimap', icon: CTX_ICON.map, check: minimapOn(), action: () => { localStorage.setItem(MM_KEY, minimapOn() ? '0' : '1'); queueMinimap(true); } },
+    { sep: true },
+    { id: 'board-menu', label: `Board “${BOARD}”`, icon: CTX_ICON.board, submenu: boardSubmenuItems(BOARD) },
+  ];
+}
+
+stage.addEventListener('contextmenu', (e) => {
+  if (S.editing && e.target.closest('[contenteditable="true"], [contenteditable="plaintext-only"]')) return;
+  if (e.target.closest('iframe')) return;
+  e.preventDefault();
+  const w = toWorld(e.clientX, e.clientY);
+  const hit = elementAt(e.clientX, e.clientY);
+  const selEls = [...S.selection].map((id) => S.elements.get(id)).filter(Boolean);
+  const selBox = selEls.length > 1 ? boundsOf(selEls) : null;
+  const inSelBox = !!selBox && w.x >= selBox.x && w.x <= selBox.x + selBox.w && w.y >= selBox.y && w.y <= selBox.y + selBox.h;
+
+  if (hit && S.selection.has(hit.id)) {
+    openCtxMenu(e.clientX, e.clientY, selectionMenuItems([...S.selection], w));
+    return;
+  }
+  if (inSelBox && (!hit || hit.type === 'frame')) {
+    openCtxMenu(e.clientX, e.clientY, selectionMenuItems([...S.selection], w));
+    return;
+  }
+  if (hit && (hit.type !== 'frame' || e.target.closest('.label'))) {
+    if (e.shiftKey) S.selection.add(hit.id);
+    else S.selection = new Set([hit.id]);
+    renderSelection(); sendPresence();
+    openCtxMenu(e.clientX, e.clientY, selectionMenuItems([...S.selection], w));
+    return;
+  }
+  openCtxMenu(e.clientX, e.clientY, canvasMenuItems(w));
+});
+
+const boardsPane = $('[data-pane="boards"]');
+boardsPane?.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input, textarea')) return;
+  e.preventDefault();
+  const li = e.target.closest('li[data-board]');
+  if (!li) {
+    openCtxMenu(e.clientX, e.clientY, [{ id: 'board-new', label: 'New board…', icon: CTX_ICON.plus, action: createNewBoardPrompt }]);
+    return;
+  }
+  const name = li.dataset.board;
+  const items = [
+    { head: name },
+    ...(name !== BOARD ? [{ id: 'board-open', label: 'Open board', icon: CTX_ICON.open, action: () => openBoard(name) }] : []),
+    ...boardSubmenuItems(name),
+  ];
+  openCtxMenu(e.clientX, e.clientY, items);
+});

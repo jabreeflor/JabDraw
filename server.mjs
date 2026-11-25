@@ -63,6 +63,10 @@ function agentName(raw) {
 
 // ---- SSE ------------------------------------------------------------------------
 const streams = new Map(); // board -> Set<res>
+function broadcastAll(event) {
+  const data = `data: ${JSON.stringify(event)}\n\n`;
+  for (const set of streams.values()) for (const res of set) res.write(data);
+}
 store.subscribe((board, event) => {
   const set = streams.get(board);
   if (!set) return;
@@ -163,7 +167,64 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers: knownAgents(), defaultAccess: dispatchConfig().access, artifactPort: ARTIFACT_PORT, meta: b.meta });
     }
 
-    if (p === '/api/boards') return send(res, 200, { boards: store.listBoards(), default: store.defaultBoard() });
+    if (p === '/api/boards' && req.method === 'GET') return send(res, 200, { boards: store.listBoards(), default: store.defaultBoard() });
+    if (p === '/api/boards/rename' && req.method === 'POST') {
+      const body = await readJson(req);
+      const from = String(body.from || board), to = String(body.to || '').trim();
+      try {
+        for (const t of store.taskList(from)) if (dispatcher.isRunning(t.id)) return send(res, 400, { error: 'Stop active agent sessions before renaming this board' });
+        const b = store.renameBoard(from, to);
+        const set = streams.get(from);
+        if (set && from !== to) {
+          const msg = `data: ${JSON.stringify({ type: 'board-renamed', from, to })}\n\n`;
+          for (const s of set) s.write(msg);
+          streams.delete(from);
+          if (!streams.has(to)) streams.set(to, set);
+          else for (const s of set) streams.get(to).add(s);
+        }
+        const boards = store.listBoards();
+        broadcastAll({ type: 'boards', boards });
+        return send(res, 200, { ok: true, board: b.name, boards });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/duplicate' && req.method === 'POST') {
+      const body = await readJson(req);
+      const from = String(body.from || board), to = body.to ? String(body.to).trim() : undefined;
+      try {
+        const b = store.duplicateBoard(from, to);
+        const boards = store.listBoards();
+        broadcastAll({ type: 'boards', boards });
+        return send(res, 200, { ok: true, board: b.name, boards });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/clear' && req.method === 'POST') {
+      const body = await readJson(req);
+      const target = String(body.board || board);
+      try {
+        const r = store.clearBoard(target, { author: 'you', clientId: body.clientId || null });
+        return send(res, 200, { ok: true, ...r });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/delete' && req.method === 'POST') {
+      const body = await readJson(req);
+      const target = String(body.board || board);
+      try {
+        if (!validBoard(target)) throw new Error(`Invalid board name "${target}"`);
+        if (store.hasBoard(target)) {
+          for (const t of store.taskList(target)) if (dispatcher.isRunning(t.id)) dispatcher.cancel(target, t.id);
+        }
+        const r = store.deleteBoard(target);
+        const next = r.boards[0] || r.default || 'main';
+        const set = streams.get(target);
+        if (set) {
+          const msg = `data: ${JSON.stringify({ type: 'board-deleted', board: target, next })}\n\n`;
+          for (const s of set) s.write(msg);
+          streams.delete(target);
+        }
+        broadcastAll({ type: 'boards', boards: r.boards });
+        return send(res, 200, { ok: true, ...r, next });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
 
     if (p === '/api/events' && req.method === 'GET') {
       const b = store.board(board);

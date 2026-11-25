@@ -169,6 +169,27 @@
 
   <dialog id="logDialog"><h3 id="logTitle"></h3><pre id="logBody"></pre><form method="dialog"><button>Close</button></form></dialog>
 
+  <dialog id="boardPromptDialog" class="minidlg">
+    <form id="boardPromptForm" method="dialog">
+      <h3 id="boardPromptTitle">Rename board</h3>
+      <p id="boardPromptDesc" class="muted"></p>
+      <input id="boardPromptInput" type="text" maxlength="64" spellcheck="false" autocomplete="off" />
+      <p id="boardPromptErr" class="dlg-err" hidden></p>
+      <div class="row"><button type="button" id="boardPromptCancel">Cancel</button><button id="boardPromptOk" type="submit" class="primary">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog" class="minidlg">
+    <form method="dialog">
+      <h3 id="confirmTitle">Confirm</h3>
+      <p id="confirmBody" class="muted"></p>
+      <div class="row"><button value="cancel">Cancel</button><button id="confirmOk" value="ok" class="primary danger-btn">Confirm</button></div>
+    </form>
+  </dialog>
+
+  <div id="ctxMenu" class="ctx-menu" role="menu" hidden></div>
+  <div id="ctxSubmenu" class="ctx-menu ctx-sub" role="menu" hidden></div>
+
   <div id="mentionMenu" class="mention-menu" role="listbox" aria-label="Tag an agent" hidden></div>
   <button id="mentionChip" class="mention-chip" type="button" hidden></button>
   <div id="toast" class="toast" hidden></div>
