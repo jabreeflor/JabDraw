@@ -1,6 +1,6 @@
 {
   "name": "jdraw",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "An infinite canvas you share with your coding agents: Claude Code, Codex, Pi, OpenCode or any MCP/CLI harness.",
   "type": "module",
