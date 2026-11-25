@@ -19,6 +19,9 @@ const SWATCHES = ['yellow', 'orange', 'pink', 'purple', 'blue', 'teal', 'green',
 const fill = (c, d) => FILL[c] || c || d;
 const ink = (c, d = 'var(--ink)') => INK[c] || c || d;
 const AGENT_COLORS = { you: '#3b6cf6', claude: '#d97757', codex: '#10a37f', pi: '#4d9abf', opencode: '#6b7280', agy: '#a142f4' };
+const AGENT_ALIASES = { agy: 'antigravity' };
+const MENTION_RE = /(^|\s)@([a-z0-9][\w-]*)/gi;
+const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 const ICONS = new Set(['claude', 'codex', 'pi', 'opencode']);
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Round avatar with the harness's real logo, or a coloured initial for anything else.
@@ -69,6 +72,7 @@ function applyCam() {
   document.documentElement.style.setProperty('--z', z);
   $('#zoomLabel').textContent = `${Math.round(z * 100)}%`;
   queueMinimap();
+  positionMentionUi();
   stage.classList.toggle('passive', !!S.drag || S.space || S.tool !== 'select' || z < 0.3);
   clearTimeout(camSaveTimer);
   camSaveTimer = setTimeout(() => { localStorage.setItem(`cam:${BOARD}`, JSON.stringify(S.cam)); sendPresence(); }, 250);
@@ -331,8 +335,8 @@ function renderEl(el) {
 
   const label = n.querySelector('.label');
   if (S.editing !== el.id) {
-    if (label) label.textContent = el.text || { frame: 'Frame', html: 'Artifact', embed: el.url || 'Embed', video: 'Video', audio: 'Audio' }[el.type] || '';
-    else if (!ARTIFACT_TYPES.has(el.type)) content.textContent = el.text || '';
+    if (label) setTextWithMentions(label, el.text || { frame: 'Frame', html: 'Artifact', embed: el.url || 'Embed', video: 'Video', audio: 'Audio' }[el.type] || '');
+    else if (!ARTIFACT_TYPES.has(el.type)) setTextWithMentions(content, el.text || '', el.type === 'rect' || el.type === 'ellipse');
   }
   if (el.type === 'html' || el.type === 'embed') {
     const f = n.querySelector('iframe'), src = artifactSrc(el);
@@ -1114,14 +1118,24 @@ function startEdit(id, isNew = false) {
   S.editing = id;
   const target = n.querySelector('.label') || n.querySelector('.content');
   const snap = snapshot([id]);
+  const before = isNew ? '' : snap.get(id)?.text || '';
   renderEl(el); renderSelection();
   target.contentEditable = 'plaintext-only';
   target.textContent = el.text || '';
   target.focus();
   document.getSelection().selectAllChildren(target);
+  beginMentionEdit(target, n, before);
+  let finished = false;
   const done = (cancel) => {
+    if (finished) return;
+    finished = true;
+    const picked = new Set(M.picked);
+    endMentionEdit();
     target.removeEventListener('blur', onBlur);
     target.removeEventListener('keydown', onKey);
+    target.removeEventListener('input', onInput);
+    target.removeEventListener('keyup', onKeyUp);
+    target.removeEventListener('click', onClick);
     target.contentEditable = 'false';
     S.editing = null;
     const cur = S.elements.get(id);
@@ -1133,18 +1147,36 @@ function startEdit(id, isNew = false) {
         S.elements.delete(id);
         if (cur.text || cur.type !== 'text') addElements([cur]);
       } else commitDiffs(snap);
-      tagFromMentions(cur, isNew ? '' : snap.get(id)?.text || '');
+      tagFromMentions(cur, before, picked);
     } else if (isNew) S.elements.delete(id);
     renderAll();
   };
   const onBlur = () => done(false);
+  const onInput = () => { M.dismissed = false; updateMentionUi(); };
+  const onKeyUp = (e) => {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { M.dismissed = false; updateMentionUi(); }
+  };
+  const onClick = () => { M.dismissed = false; updateMentionUi(); };
   const onKey = (e) => {
     e.stopPropagation();
-    // Titles (frames, artifacts, images) are one line: Enter finishes. Notes take ⌘Enter.
-    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || target.classList.contains('label')))) { e.preventDefault(); target.blur(); }
+    if (M.open) {
+      if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'n')) { e.preventDefault(); moveMention(1); return; }
+      if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'p')) { e.preventDefault(); moveMention(-1); return; }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.shiftKey)) {
+        e.preventDefault(); acceptMention(M.items[M.idx]); return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); M.dismissed = true; closeMentionMenu(); updateMentionChip(); return; }
+    }
+    // Titles (frames, artifacts, images) are one line: Enter finishes. Notes take ⌘Enter / Ctrl+Enter.
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey || target.classList.contains('label')))) {
+      e.preventDefault(); closeMentionMenu(); target.blur();
+    }
   };
   target.addEventListener('blur', onBlur);
   target.addEventListener('keydown', onKey);
+  target.addEventListener('input', onInput);
+  target.addEventListener('keyup', onKeyUp);
+  target.addEventListener('click', onClick);
 }
 
 function duplicate(ids, offset = 24) {
@@ -1535,7 +1567,7 @@ addEventListener('message', (e) => {
   fetch(`/api/artifact-log?board=${BOARD}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, level: d.level, msg: d.msg }) }).catch(() => {});
 });
 
-addEventListener('resize', sendPresence);
+addEventListener('resize', () => { sendPresence(); positionMentionUi(); });
 
 // ---------------------------------------------------------------------------- boot
 (async () => {
@@ -1554,17 +1586,201 @@ addEventListener('resize', sendPresence);
 
 
 // ---------------------------------------------------------------------------- tagging agents
-const MENTION_RE = /(^|\s)@([a-z][\w-]*)/gi;
+function taggableAgents() {
+  return [...new Set([...S.launchers, ...S.agents.map((a) => a.name)])].filter((n) => n && n !== 'you');
+}
+function matchAgents(query) {
+  const q = String(query || '').toLowerCase();
+  const all = taggableAgents();
+  if (!q) return all;
+  const prefix = [], contains = [];
+  for (const name of all) {
+    const low = name.toLowerCase(), alias = (AGENT_ALIASES[low] || '').toLowerCase();
+    if (low.startsWith(q) || alias.startsWith(q)) prefix.push(name);
+    else if (low.includes(q) || alias.includes(q)) contains.push(name);
+  }
+  return [...prefix, ...contains];
+}
 function mentions(text) {
+  const known = new Set(taggableAgents().map((n) => n.toLowerCase()));
   const out = new Set();
-  for (const m of String(text || '').matchAll(MENTION_RE)) if (S.launchers.includes(m[2].toLowerCase()) || m[2].toLowerCase() === 'any') out.add(m[2].toLowerCase());
+  for (const m of String(text || '').matchAll(MENTION_RE)) {
+    const name = m[2].toLowerCase();
+    if (known.has(name) || name === 'any') out.add(name);
+  }
   return out;
 }
-// Writing "@codex make this darker" in a note tags codex with that note.
-function tagFromMentions(el, before) {
-  if (!el?.text || !S.elements.has(el.id)) return;
+function pendingMentions(text, before, picked) {
   const old = mentions(before);
-  for (const agent of mentions(el.text)) if (!old.has(agent)) createTask(agent, el.text, [el.id], true);
+  const out = [];
+  for (const agent of mentions(text)) if (!old.has(agent) || picked?.has(agent)) out.push(agent);
+  return out;
+}
+function setTextWithMentions(node, text, wrapFlex = false) {
+  const raw = String(text || '');
+  const known = new Set(taggableAgents().map((n) => n.toLowerCase()));
+  let hit = false;
+  const html = esc(raw).replace(/(^|\s)(@([a-z0-9][\w-]*))/gi, (full, pre, tag, name) => {
+    const low = name.toLowerCase();
+    if (!known.has(low) && low !== 'any') return full;
+    hit = true;
+    return `${pre}<span class="mention" style="--mc:${agentColor(low)}">${tag}</span>`;
+  });
+  if (!hit) { node.textContent = raw; return; }
+  node.innerHTML = wrapFlex ? `<span>${html}</span>` : html;
+}
+
+// Inline @agent autocomplete & tag-ready chip while editing canvas elements.
+const M = { open: false, items: [], idx: 0, match: null, target: null, node: null, before: '', picked: new Set(), dismissed: false, mx: -1, my: -1 };
+const mentionMenu = $('#mentionMenu'), mentionChip = $('#mentionChip');
+addEventListener('pointerdown', (e) => { M.mx = e.clientX; M.my = e.clientY; }, true);
+
+function beginMentionEdit(target, node, before) {
+  M.target = target; M.node = node; M.before = before; M.picked = new Set(); M.dismissed = false;
+  closeMentionMenu();
+  mentionChip.hidden = true;
+}
+function endMentionEdit() {
+  M.target = null; M.node = null; M.before = ''; M.picked.clear(); M.dismissed = false;
+  closeMentionMenu();
+  mentionChip.hidden = true;
+}
+function closeMentionMenu() {
+  M.open = false; M.items = []; M.idx = 0; M.match = null;
+  mentionMenu.hidden = true;
+}
+function mentionAtCaret(target) {
+  const sel = document.getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed || !target.contains(sel.anchorNode)) return null;
+  let node = sel.anchorNode, offset = sel.anchorOffset;
+  if (node.nodeType !== Node.TEXT_NODE) {
+    const prev = offset > 0 ? node.childNodes[offset - 1] : null;
+    if (prev?.nodeType !== Node.TEXT_NODE) return null;
+    node = prev; offset = prev.data.length;
+  }
+  const before = node.data.slice(0, offset);
+  const m = /(^|\s)@([a-z0-9_-]*)$/i.exec(before);
+  if (!m) return null;
+  // Guard against mid-word "@" split across adjacent text nodes (e.g. email).
+  if (!m[1] && m.index === 0 && node.previousSibling?.nodeType === Node.TEXT_NODE && /\S$/.test(node.previousSibling.data)) return null;
+  const query = m[2];
+  return { node, atOffset: offset - query.length - 1, endOffset: offset, query };
+}
+function renderMentionMenu() {
+  const hint = IS_MAC ? '⌘↵ start' : 'Ctrl↵ start';
+  mentionMenu.innerHTML = M.items.map((name, i) => {
+    const busy = [...S.tasks.values()].filter((t) => t.agent === name && ACTIVE.includes(t.status)).length;
+    const meta = busy ? `${busy} working` : (i === M.idx ? '↵' : '');
+    return `<button type="button" class="mention-item${i === M.idx ? ' on' : ''}" role="option" aria-selected="${i === M.idx}" data-agent="${esc(name)}" data-idx="${i}">${avatar(name)}<span class="m-name">@${esc(name)}</span>${meta ? `<span class="m-meta">${esc(meta)}</span>` : ''}</button>`;
+  }).join('') + `<div class="mention-foot"><span>Tab / ↵ prefill</span><span>${hint}</span></div>`;
+  mentionMenu.hidden = false;
+  positionMentionUi();
+}
+function renderMentionSelection() {
+  for (const b of mentionMenu.querySelectorAll('.mention-item')) {
+    const on = Number(b.dataset.idx) === M.idx;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+    const name = b.dataset.agent;
+    const busy = [...S.tasks.values()].filter((t) => t.agent === name && ACTIVE.includes(t.status)).length;
+    if (!busy) {
+      let meta = b.querySelector('.m-meta');
+      if (on && !meta) { meta = document.createElement('span'); meta.className = 'm-meta'; meta.textContent = '↵'; b.append(meta); }
+      else if (!on && meta) meta.remove();
+    }
+  }
+}
+function moveMention(delta) {
+  if (!M.items.length) return;
+  M.idx = (M.idx + delta + M.items.length) % M.items.length;
+  renderMentionSelection();
+}
+function updateMentionChip() {
+  if (!M.target || M.open) { mentionChip.hidden = true; return; }
+  const agents = pendingMentions(M.target.innerText.replace(/\n$/, ''), M.before, M.picked);
+  if (!agents.length) { mentionChip.hidden = true; return; }
+  mentionChip.innerHTML = `${agents.map((a) => avatar(a)).join('')}<span>Start ${esc(agents.join(', '))}</span><kbd>${IS_MAC ? '⌘↵' : 'Ctrl↵'}</kbd>`;
+  mentionChip.title = `Finish editing to start ${agents.join(', ')} right away`;
+  mentionChip.hidden = false;
+  positionMentionUi();
+}
+function updateMentionUi() {
+  if (!M.target) return;
+  const match = !M.dismissed && mentionAtCaret(M.target);
+  const items = match ? matchAgents(match.query) : [];
+  if (!match || !items.length) { closeMentionMenu(); updateMentionChip(); return; }
+  const sameQuery = M.open && M.match?.query === match.query && M.match?.atOffset === match.atOffset;
+  M.open = true; M.match = match; M.items = items;
+  M.idx = sameQuery && M.idx < items.length ? M.idx : 0;
+  mentionChip.hidden = true;
+  renderMentionMenu();
+}
+function positionMentionUi() {
+  if (M.open && M.match && M.target) {
+    let rect;
+    try {
+      const r = document.createRange();
+      r.setStart(M.match.node, M.match.atOffset);
+      r.setEnd(M.match.node, Math.min(M.match.endOffset, M.match.node.data.length));
+      rect = r.getBoundingClientRect();
+    } catch {}
+    if (!rect || (!rect.width && !rect.height)) rect = M.target.getBoundingClientRect();
+    const mw = mentionMenu.offsetWidth || 210, mh = mentionMenu.offsetHeight || 160;
+    const left = Math.max(8, Math.min(rect.left, innerWidth - mw - 8));
+    let top = rect.bottom + 6;
+    if (top + mh > innerHeight - 8) top = Math.max(8, rect.top - mh - 6);
+    mentionMenu.style.left = `${Math.round(left)}px`;
+    mentionMenu.style.top = `${Math.round(top)}px`;
+  }
+  if (!mentionChip.hidden && M.node) {
+    const rect = (M.target?.classList.contains('label') ? M.target : M.node).getBoundingClientRect();
+    const cw = mentionChip.offsetWidth || 140, ch = mentionChip.offsetHeight || 28;
+    const left = Math.max(8, Math.min(rect.left, innerWidth - cw - 8));
+    let top = rect.bottom + 8;
+    if (top + ch > innerHeight - 8) top = Math.max(8, rect.top - ch - 8);
+    mentionChip.style.left = `${Math.round(left)}px`;
+    mentionChip.style.top = `${Math.round(top)}px`;
+  }
+}
+function acceptMention(agent) {
+  if (!M.open || !M.match || !agent) return;
+  const { node, atOffset, endOffset } = M.match;
+  const before = node.data.slice(0, atOffset);
+  const after = node.data.slice(endOffset);
+  const hasSpace = /^ /.test(after);
+  const inserted = `@${agent}${hasSpace ? '' : ' '}`;
+  node.data = before + inserted + after;
+  const caret = before.length + agent.length + 2;
+  const r = document.createRange();
+  r.setStart(node, Math.min(caret, node.data.length));
+  r.collapse(true);
+  const sel = document.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+  M.picked.add(agent.toLowerCase());
+  M.dismissed = false;
+  closeMentionMenu();
+  updateMentionChip();
+}
+mentionMenu.addEventListener('mousedown', (e) => e.preventDefault());
+mentionMenu.addEventListener('pointermove', (e) => {
+  if (e.clientX === M.mx && e.clientY === M.my) return; // ignore synthetic move under stationary cursor
+  M.mx = e.clientX; M.my = e.clientY;
+  const b = e.target.closest('.mention-item'); if (!b) return;
+  const i = Number(b.dataset.idx);
+  if (i !== M.idx) { M.idx = i; renderMentionSelection(); }
+});
+mentionMenu.addEventListener('click', (e) => {
+  const b = e.target.closest('.mention-item');
+  if (b) acceptMention(b.dataset.agent);
+});
+mentionChip.addEventListener('mousedown', (e) => e.preventDefault());
+mentionChip.addEventListener('click', () => { if (M.target) M.target.blur(); });
+
+// Writing "@codex make this darker" in a note or text element tags codex right away.
+function tagFromMentions(el, before, picked) {
+  if (!el?.text || !S.elements.has(el.id)) return;
+  for (const agent of pendingMentions(el.text, before, picked)) createTask(agent, el.text, [el.id], true);
 }
 
 async function createTask(agent, prompt, targets, dispatch, open = false) {
@@ -1574,7 +1790,11 @@ async function createTask(agent, prompt, targets, dispatch, open = false) {
   }).then((x) => x.json()).catch((e) => ({ error: e.message }));
   if (r.error) return toast(r.error);
   S.tasks.set(r.id, r);
-  toast(dispatch ? `Started ${agent} #${r.n}.` : `Queued for ${agent}. Ask it to check its canvas tasks.`);
+  renderTasks();
+  renderAgents();
+  refreshWorking();
+  for (const id of r.targets || []) { const el = S.elements.get(id), n = nodes.get(id); if (el && n) renderTaskPill(n, el); }
+  toast(dispatch ? `Started ${agent} #${r.n}.` : `Queued for ${agent}. Ask it to check its canvas tasks.`, () => openThread(r.id));
   if (open) openThread(r.id);
 }
 async function sendMessage(id, text) {
