@@ -17,7 +17,9 @@
     "connect": "node bin/connect.mjs",
     "test": "playwright test",
     "test:ui": "playwright test --ui",
-    "test:report": "playwright show-report test-results/report"
+    "test:report": "playwright show-report test-results/report",
+    "app:dev": "cargo tauri dev",
+    "app:build": "cargo tauri build"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"

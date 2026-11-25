@@ -11,6 +11,10 @@ const CLIENT_ID = Math.random().toString(36).slice(2);
 
 const FILL = { yellow: '#ffe58f', orange: '#ffc89a', pink: '#ffb8d2', red: '#ff9b9b', purple: '#d5c4ff', blue: '#b5d3ff', teal: '#a6e6e0', green: '#bdebb0', gray: '#e3e1dc', white: '#ffffff', black: '#1d1c1a' };
 const INK = { yellow: '#c28a00', orange: '#ea7a1f', pink: '#e0457b', red: '#d93b3b', purple: '#7c4ddb', blue: '#2f6beb', teal: '#13a39a', green: '#2e9d4c', gray: '#8a867e', white: '#ffffff', black: '#1d1c1a' };
+// Per-element typeface, like tldraw: missing or unknown means the hand-drawn one.
+const FONTS = ['draw', 'sans', 'serif', 'mono'];
+const fontOf = (el) => (FONTS.includes(el?.font) ? el.font : 'draw');
+const TEXT_TYPES = new Set(['note', 'text', 'rect', 'ellipse', 'frame', 'arrow']);
 const SWATCHES = ['yellow', 'orange', 'pink', 'purple', 'blue', 'teal', 'green', 'gray', 'white', 'black'];
 const fill = (c, d) => FILL[c] || c || d;
 const ink = (c, d = 'var(--ink)') => INK[c] || c || d;
@@ -64,6 +68,7 @@ function applyCam() {
   stage.style.backgroundPosition = `${x}px ${y}px`;
   document.documentElement.style.setProperty('--z', z);
   $('#zoomLabel').textContent = `${Math.round(z * 100)}%`;
+  queueMinimap();
   stage.classList.toggle('passive', !!S.drag || S.space || S.tool !== 'select' || z < 0.3);
   clearTimeout(camSaveTimer);
   camSaveTimer = setTimeout(() => { localStorage.setItem(`cam:${BOARD}`, JSON.stringify(S.cam)); sendPresence(); }, 250);
@@ -75,10 +80,14 @@ function zoomAt(sx, sy, factor) {
   applyCam();
 }
 function fitTo(rect, maxZoom = 1, animate = true) {
-  if (!rect) { S.cam = { x: innerWidth / 2, y: innerHeight / 2, z: 1 }; return applyCam(); }
-  const vw = innerWidth || 1280, vh = (innerHeight || 800) - 80, pad = Math.min(120, vw / 8);
+  const inset = sidebarInset();
+  if (!rect) { S.cam = { x: inset + (innerWidth - inset) / 2, y: innerHeight / 2, z: 1 }; return applyCam(); }
+  const vw = (innerWidth || 1280) - inset, vh = (innerHeight || 800) - 80, pad = Math.min(120, vw / 8);
   const z = Math.max(0.05, Math.min(maxZoom, (vw - pad * 2) / Math.max(rect.w, 1), (vh - pad * 2) / Math.max(rect.h, 1)));
-  const target = { z, x: vw / 2 - (rect.x + rect.w / 2) * z, y: 40 + vh / 2 - (rect.y + rect.h / 2) * z };
+  const target = { z, x: inset + vw / 2 - (rect.x + rect.w / 2) * z, y: 40 + vh / 2 - (rect.y + rect.h / 2) * z };
+  animateCam(target, animate);
+}
+function animateCam(target, animate = true) {
   if (!animate) { S.cam = target; return applyCam(); }
   const from = { ...S.cam }, t0 = performance.now();
   const step = (t) => {
@@ -139,6 +148,133 @@ function boundsOf(els) {
 const intersects = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 const contains = (a, b) => b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h;
 
+// ---------------------------------------------------------------------------- minimap
+// A small map of the whole board in the bottom-right corner: every element as a
+// coloured block and the camera's view as a rectangle. Click to centre there, drag
+// to pan. The element layer is cached and only repainted when the board changes;
+// panning and zooming just redraw the view rectangle on top.
+const MM_KEY = 'jdraw:minimap';
+const MM = { box: $('#minimap'), cv: $('#minimap canvas'), base: document.createElement('canvas'), dirty: true, raf: 0, map: null, vp: null, drag: null };
+const minimapOn = () => localStorage.getItem(MM_KEY) !== '0';
+function queueMinimap(dirty) {
+  if (dirty) MM.dirty = true;
+  if (!MM.raf) MM.raf = requestAnimationFrame(() => { MM.raf = 0; drawMinimap(); });
+}
+function minimapLayout() {
+  const b = boundsOf([...S.elements.values()]); if (!b) return null;
+  const pad = Math.max(40, Math.max(b.w, b.h) * 0.05);
+  const bx = b.x - pad, by = b.y - pad, bw = b.w + pad * 2, bh = b.h + pad * 2;
+  const k = Math.min(200 / bw, 130 / bh);
+  const W = Math.round(Math.max(120, bw * k)), H = Math.round(Math.max(72, bh * k));
+  const ox = (W - bw * k) / 2, oy = (H - bh * k) / 2;
+  return { W, H, k, x: (wx) => ox + (wx - bx) * k, y: (wy) => oy + (wy - by) * k, world: (mx, my) => ({ x: (mx - ox) / k + bx, y: (my - oy) / k + by }) };
+}
+const MM_ARTIFACT = '#9fcb98', MM_MEDIA = '#a9b8cc';
+function paintMinimapBase(m) {
+  const dpr = devicePixelRatio || 1, cv = MM.base, ctx = cv.getContext('2d');
+  cv.width = m.W * dpr; cv.height = m.H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const css = getComputedStyle(document.documentElement), inkC = css.getPropertyValue('--ink').trim() || '#141414';
+  const frameC = css.getPropertyValue('--frame').trim() || '#fff';
+  const els = [...S.elements.values()].sort((a, b) => ((b.type === 'frame') - (a.type === 'frame')) || (a.z || 0) - (b.z || 0));
+  for (const e of els) {
+    ctx.globalAlpha = 1;
+    if (e.type === 'arrow' || e.type === 'draw') {
+      const pts = e.type === 'draw' ? e.points.map(([x, y]) => ({ x, y })) : arrowPoints(e); if (!pts) continue;
+      ctx.beginPath(); pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](m.x(p.x), m.y(p.y)));
+      ctx.globalAlpha = 0.35; ctx.strokeStyle = inkC; ctx.lineWidth = 1; ctx.stroke();
+      continue;
+    }
+    const x = m.x(e.x), y = m.y(e.y), w = Math.max(2, e.w * m.k), h = Math.max(2, e.h * m.k);
+    if (e.type === 'text') {
+      ctx.globalAlpha = 0.5; ctx.fillStyle = ink(e.color, inkC);
+      const lineH = Math.min(3, Math.max(1.5, h / 3));
+      for (let ly = y; ly < y + h - 0.5; ly += lineH * 2) ctx.fillRect(x, ly, ly === y ? w : w * 0.7, lineH);
+      continue;
+    }
+    if (e.type === 'frame') {
+      ctx.fillStyle = fill(e.color, frameC); ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 0.25; ctx.strokeStyle = inkC; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      continue;
+    }
+    ctx.fillStyle = e.type === 'note' ? fill(e.color, FILL.yellow)
+      : e.type === 'html' || e.type === 'embed' ? MM_ARTIFACT
+      : DOC_MEDIA.has(e.type) ? MM_MEDIA : fill(e.color, '#fff');
+    if (e.type === 'ellipse') { ctx.beginPath(); ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.fill(); }
+    else ctx.fillRect(x, y, w, h);
+    if (e.type === 'rect' || e.type === 'ellipse') { ctx.globalAlpha = 0.3; ctx.strokeStyle = inkC; ctx.lineWidth = 1; if (e.type === 'rect') ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); else ctx.stroke(); }
+  }
+  ctx.globalAlpha = 1;
+}
+function drawMinimap() {
+  const on = minimapOn();
+  $('#minimapBtn').setAttribute('aria-pressed', String(on));
+  const show = on && S.elements.size > 0 && innerWidth > 760;
+  MM.box.hidden = !show;
+  if (!show) return;
+  if (MM.dirty || !MM.map) { MM.map = minimapLayout(); MM.dirty = false; if (MM.map) paintMinimapBase(MM.map); }
+  const m = MM.map; if (!m) return;
+  const dpr = devicePixelRatio || 1, cv = MM.cv, ctx = cv.getContext('2d');
+  if (cv.width !== m.W * dpr || cv.height !== m.H * dpr) { cv.width = m.W * dpr; cv.height = m.H * dpr; cv.style.width = `${m.W}px`; cv.style.height = `${m.H}px`; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(MM.base, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#2778C1';
+  const outline = (id, width) => {
+    const el = S.elements.get(id), r = el && rectOf(el); if (!r) return;
+    ctx.strokeStyle = accent; ctx.lineWidth = width;
+    ctx.strokeRect(m.x(r.x) - 1.5, m.y(r.y) - 1.5, Math.max(2, r.w * m.k) + 3, Math.max(2, r.h * m.k) + 3);
+  };
+  for (const id of S.selection) outline(id, 1);
+  if (docHover) outline(docHover, 2);
+  MM.box.dataset.hover = docHover || '';
+  // The view: what's visible right of the rail/panel.
+  const a = toWorld(sidebarInset(), 0), b = toWorld(innerWidth, innerHeight);
+  const vx = m.x(a.x), vy = m.y(a.y), vw = (b.x - a.x) * m.k, vh = (b.y - a.y) * m.k;
+  MM.vp = { x: vx, y: vy, w: vw, h: vh };
+  // Draw the part of the view that's on the map; off the board, keep a sliver at the nearest edge.
+  const span = (v, len, max) => {
+    let lo = Math.max(v, 1), hi = Math.min(v + len, max - 1);
+    if (hi - lo < 4) { if (v + len <= 1) { lo = 1; hi = 5; } else if (v >= max - 1) { lo = max - 5; hi = max - 1; } else hi = lo + 4; }
+    return [lo, hi];
+  };
+  const [x1, x2] = span(vx, vw, m.W), [y1, y2] = span(vy, vh, m.H);
+  ctx.fillStyle = accent; ctx.globalAlpha = 0.12; ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+  ctx.globalAlpha = 1; ctx.strokeStyle = accent; ctx.lineWidth = 1.5; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+  // A view that covers the whole map can't be grabbed: clicking anywhere centres there instead.
+  MM.grab = x1 <= 1 && y1 <= 1 && x2 >= m.W - 1 && y2 >= m.H - 1 ? null : { x1, y1, x2, y2 };
+  MM.box.dataset.vp = [vx, vy, vw, vh].map((v) => v.toFixed(1)).join(',');
+}
+// Centres the camera (in the area right of the panel) on a world point.
+function centreOn(p) {
+  const inset = sidebarInset();
+  S.cam = { ...S.cam, x: inset + (innerWidth - inset) / 2 - p.x * S.cam.z, y: innerHeight / 2 - p.y * S.cam.z };
+  applyCam();
+}
+const inGrab = (p) => { const g = MM.grab; return !!g && p.x >= g.x1 && p.x <= g.x2 && p.y >= g.y1 && p.y <= g.y2; };
+const minimapPoint = (e) => { const r = MM.cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+MM.cv.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !MM.map) return;
+  e.preventDefault(); e.stopPropagation();
+  const p = minimapPoint(e), v = MM.vp, inView = inGrab(p);
+  // Grabbing the view rectangle drags it from where you grabbed; anywhere else jumps there first.
+  MM.drag = { dx: inView ? p.x - (v.x + v.w / 2) : 0, dy: inView ? p.y - (v.y + v.h / 2) : 0 };
+  MM.cv.setPointerCapture(e.pointerId);
+  MM.box.classList.add('dragging');
+  if (!inView) centreOn(MM.map.world(p.x, p.y));
+});
+MM.cv.addEventListener('pointermove', (e) => {
+  if (!MM.drag) { MM.cv.style.cursor = inGrab(minimapPoint(e)) ? 'grab' : 'pointer'; return; }
+  const p = minimapPoint(e);
+  centreOn(MM.map.world(p.x - MM.drag.dx, p.y - MM.drag.dy));
+});
+const endMinimapDrag = () => { MM.drag = null; MM.box.classList.remove('dragging'); };
+MM.cv.addEventListener('pointerup', endMinimapDrag);
+MM.cv.addEventListener('pointercancel', endMinimapDrag);
+$('#minimapBtn').onclick = () => { localStorage.setItem(MM_KEY, minimapOn() ? '0' : '1'); queueMinimap(true); };
+addEventListener('resize', () => queueMinimap(true));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => queueMinimap(true));
+
 // ---------------------------------------------------------------------------- rendering
 const nodes = new Map();
 const ARTIFACT_TYPES = new Set(['html', 'embed', 'video', 'audio']);
@@ -179,6 +315,8 @@ function renderEl(el) {
     nodes.set(el.id, n);
   }
   n.className = `el el-${el.type}${ARTIFACT_TYPES.has(el.type) ? ' artifact' : ''}${S.editing === el.id ? ' editing' : ''}`;
+  const font = fontOf(el);
+  if (font === 'draw') delete n.dataset.font; else n.dataset.font = font;
   const st = n.style;
   st.left = `${el.x}px`; st.top = `${el.y}px`; st.width = `${el.w}px`;
   st.height = el.type === 'text' ? 'auto' : `${el.h}px`;
@@ -248,7 +386,8 @@ function renderLines() {
     g.append(vis);
     if (el.type === 'arrow' && el.text) {
       const [a, b] = arrowPoints(el);
-      const t = svg('text', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, 'text-anchor': 'middle' });
+      const t = svg('text', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, 'text-anchor': 'middle', 'data-font': fontOf(el) });
+      if (fontOf(el) !== 'draw') t.style.fontFamily = `var(--font-${fontOf(el)})`;
       t.textContent = el.text;
       g.append(t);
     }
@@ -257,6 +396,9 @@ function renderLines() {
 }
 
 function renderSelection() {
+  queueOutline();
+  queueMinimap(true);
+  renderHoverBox();
   overlay.innerHTML = '';
   const sel = [...S.selection].map((id) => S.elements.get(id)).filter(Boolean);
   for (const el of sel) {
@@ -278,6 +420,11 @@ function renderSelection() {
   }
   const bar = $('#ctxbar');
   bar.hidden = !sel.length || !!S.drag || !!S.editing;
+  // Font picker: only for things with text; lit when the whole selection agrees.
+  const texty = sel.filter((el) => TEXT_TYPES.has(el.type));
+  $('#fontpick').hidden = $('.ctxbar .fontsep').hidden = !texty.length;
+  const fonts = new Set(texty.map(fontOf));
+  for (const b of $('#fontpick').children) b.setAttribute('aria-pressed', String(fonts.size === 1 && fonts.has(b.dataset.font)));
 }
 
 function renderAll() {
@@ -413,8 +560,8 @@ async function loadState() {
 
 function connect() {
   const es = new EventSource(`/api/events?board=${BOARD}`);
-  es.onopen = () => $('#conn').classList.add('ok');
-  es.onerror = () => $('#conn').classList.remove('ok');
+  es.onopen = () => { $('#conn').classList.add('ok'); $('#sbConn').classList.add('ok'); };
+  es.onerror = () => { $('#conn').classList.remove('ok'); $('#sbConn').classList.remove('ok'); };
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === 'hello') { if (ev.version !== S.version) loadState(); }
@@ -434,7 +581,7 @@ function connect() {
       if (els.length) { fitTo(boundsOf(els), 1.25); setTimeout(() => flash(ev.ids, ev.author), 400); toast(`${ev.author} wants you to look at this`); }
     } else if (ev.type === 'agents') { S.agents = ev.agents; renderAgents(); }
     else if (ev.type === 'task') onTask(ev.task, ev.created);
-    else if (ev.type === 'task-deleted') { S.tasks.delete(ev.id); if (S.thread === ev.id) showTaskPanel(); renderTasks(); renderAgents(); refreshWorking(); for (const [id, n] of nodes) { const el = S.elements.get(id); if (el) renderTaskPill(n, el); } }
+    else if (ev.type === 'task-deleted') { S.tasks.delete(ev.id); if (S.thread === ev.id) { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; } renderTasks(); renderAgents(); refreshWorking(); for (const [id, n] of nodes) { const el = S.elements.get(id); if (el) renderTaskPill(n, el); } }
   };
 }
 
@@ -462,11 +609,402 @@ function renderBoards(boards = []) {
   const sel = $('#boardPicker');
   const names = [...new Set([...boards, BOARD])].sort();
   sel.innerHTML = names.map((b) => `<option ${b === BOARD ? 'selected' : ''}>${b}</option>`).join('') + '<option value="__new">+ New board…</option>';
+  S.boards = names;
+  renderSidebarBoards();
 }
 $('#boardPicker').onchange = (e) => {
-  let v = e.target.value;
-  if (v === '__new') { v = prompt('Board name (letters, numbers, - and _)'); if (!v) return renderBoards(); }
-  location.search = `?board=${encodeURIComponent(v)}`;
+  const v = e.target.value;
+  if (v === '__new') { renderBoards(S.boards); setSidebar(true, 'boards'); return newBoardField(); }
+  openBoard(v);
+};
+const openBoard = (name) => { if (name !== BOARD) location.search = `?board=${encodeURIComponent(name)}`; };
+
+// ---------------------------------------------------------------------------- sidebar
+// Icon rail docked on the left (always visible) plus one expanding panel beside it
+// showing a section: Boards, Layers (outline + filters) or Sessions (agent sessions,
+// activity and threads). Clicking the active icon or ⌘\ collapses the panel; ⌘\
+// again reopens the last section. Opening/closing pans the camera by the panel's
+// width so what you were looking at doesn't slide under it.
+const SB_KEY = 'jdraw:sidebar';          // '0' = collapsed, else the open section
+const SB_LAST = 'jdraw:sidebar-last';    // section ⌘\ reopens
+const SECTIONS = ['boards', 'layers', 'sessions'];
+const SECTION_NAME = { boards: 'Boards', layers: 'Layers', sessions: 'Sessions' };
+const sidebarWide = () => innerWidth > 760;
+const sbOpen = () => document.body.classList.contains('sb-open');
+const sbSection = () => document.body.dataset.section || 'layers';
+const sectionOpen = (s) => sbOpen() && sbSection() === s;
+function sidebarInset() {
+  const rail = $('#rail').offsetWidth;
+  if (!sbOpen() || !sidebarWide()) return rail;
+  return rail + $('#sidebar').offsetWidth;
+}
+function applySection(section, open) {
+  document.body.dataset.section = section;
+  document.body.classList.toggle('sb-open', open);
+  $('#sbTitle').textContent = SECTION_NAME[section];
+  for (const b of document.querySelectorAll('.rail-btn[data-section]')) {
+    const on = open && b.dataset.section === section;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  }
+  for (const p of document.querySelectorAll('.sb-pane')) p.hidden = p.dataset.pane !== section;
+}
+/** Opens the panel on `section` (or the last one), or collapses it to the rail. */
+function setSidebar(open, section = sbSection(), animate = true) {
+  const before = sidebarInset();
+  applySection(section, open);
+  localStorage.setItem(SB_KEY, open ? section : '0');
+  localStorage.setItem(SB_LAST, section);
+  const dx = sidebarInset() - before;
+  if (dx) animateCam({ ...S.cam, x: S.cam.x + dx }, animate);
+  if (!open) return;
+  if (section === 'layers') queueOutline();
+  if (section === 'boards') renderSidebarBoards();
+  if (section === 'sessions') { if (S.thread && S.tasks?.has(S.thread)) renderThread(); else { renderFeed(); renderTasks(); } }
+}
+const toggleSidebar = () => setSidebar(!sbOpen(), localStorage.getItem(SB_LAST) || sbSection());
+for (const b of document.querySelectorAll('.rail-btn[data-section]')) {
+  b.onclick = () => { const s = b.dataset.section; setSidebar(!sectionOpen(s), s); };
+}
+$('#sidebarClose').onclick = () => setSidebar(false);
+{
+  const saved = localStorage.getItem(SB_KEY);
+  const last = SECTIONS.includes(localStorage.getItem(SB_LAST)) ? localStorage.getItem(SB_LAST) : 'layers';
+  if (saved === null) applySection(last, sidebarWide());
+  else if (saved === '0') applySection(last, false);
+  else applySection(SECTIONS.includes(saved) ? saved : last, true); // '1' from the old sidebar = open
+}
+
+function renderSidebarBoards() {
+  const list = $('#sbBoards');
+  const icon = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>';
+  list.innerHTML = (S.boards || []).map((b) => `<li data-board="${esc(b)}" class="${b === BOARD ? 'on' : ''}" title="${esc(b)}">${icon}<span class="lbl">${esc(b)}</span></li>`).join('');
+}
+$('#sbBoards').onclick = (e) => { const li = e.target.closest('li[data-board]'); if (li) openBoard(li.dataset.board); };
+function newBoardField() {
+  const list = $('#sbBoards');
+  if (list.querySelector('.newboard')) return list.querySelector('input').focus();
+  const li = document.createElement('li');
+  li.className = 'newboard';
+  li.innerHTML = '<input class="sb-filter" placeholder="board-name" maxlength="64" spellcheck="false" autocomplete="off" style="flex:1;margin:0">';
+  list.append(li);
+  const input = li.querySelector('input');
+  const done = () => li.remove();
+  input.onkeydown = (e) => {
+    if (e.key === 'Escape') return done();
+    if (e.key !== 'Enter') return;
+    const v = input.value.trim().replace(/\s+/g, '-');
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(v)) { input.setCustomValidity('x'); input.style.borderColor = '#c33'; toast('Board names use letters, numbers, - and _'); return; }
+    openBoard(v);
+  };
+  input.onblur = () => setTimeout(done, 150);
+  input.focus();
+}
+$('#sbNewBoard').onclick = newBoardField;
+
+const TYPE_ICON = {
+  note: '<path d="M4 4h16v10l-6 6H4z M14 20v-6h6"/>',
+  text: '<path d="M5 5h14M12 5v14"/>',
+  rect: '<rect x="4" y="6" width="16" height="12" rx="2"/>',
+  ellipse: '<ellipse cx="12" cy="12" rx="8" ry="7"/>',
+  frame: '<path d="M7 3v18M17 3v18M3 7h18M3 17h18"/>',
+  arrow: '<path d="M5 19L19 5M10 5h9v9"/>',
+  draw: '<path d="M4 20c4-1 6-6 9-9l3-3 2 2-3 3c-3 3-8 5-11 7z"/>',
+  html: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/>',
+  embed: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M20 16l-5-5-8 8"/>',
+  video: '<rect x="3.5" y="6" width="13" height="12" rx="2"/><path d="M16.5 10.5l4-2.5v8l-4-2.5"/>',
+  audio: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+};
+const TYPE_NAME = { note: 'Note', text: 'Text', rect: 'Rectangle', ellipse: 'Ellipse', frame: 'Frame', arrow: 'Arrow', draw: 'Drawing', html: 'Artifact', embed: 'Web page', image: 'Image', video: 'Video', audio: 'Audio' };
+
+// Outline filters: type groups and authors (chips, OR within a group, none on = all),
+// plus "Selected" and "Agent edits" toggles. Groups combine with each other and with
+// the text filter (AND). Chip state is remembered per board.
+const TYPE_GROUPS = [
+  ['notes', 'Notes', ['note']],
+  ['text', 'Text', ['text']],
+  ['shapes', 'Shapes', ['rect', 'ellipse']],
+  ['frames', 'Frames', ['frame']],
+  ['artifacts', 'Artifacts', ['html', 'embed']],
+  ['media', 'Media', ['image', 'video', 'audio']],
+  ['lines', 'Lines', ['arrow', 'draw']],
+];
+const GROUP_OF = Object.fromEntries(TYPE_GROUPS.flatMap(([k, , types]) => types.map((t) => [t, k])));
+const GROUP_ICON = { notes: 'note', text: 'text', shapes: 'rect', frames: 'frame', artifacts: 'html', media: 'image', lines: 'arrow' };
+const RECENT_MS = 30 * 60000;
+const SBF_KEY = `jdraw:sbfilters:${BOARD}`;
+const SBF = (() => {
+  const d = { types: [], authors: [], sel: false, recent: false, open: false };
+  try { const s = JSON.parse(localStorage.getItem(SBF_KEY)); if (s) return { ...d, ...s, types: [...(s.types || [])], authors: [...(s.authors || [])] }; } catch {}
+  return d;
+})();
+const saveSBF = () => localStorage.setItem(SBF_KEY, JSON.stringify(SBF));
+const activeFilterCount = () => SBF.types.length + SBF.authors.length + SBF.sel + SBF.recent;
+// Last changed by an agent recently, or an agent is working on it right now.
+const agentEdited = (e, working) => working.has(e.id) || ((e.editedBy || e.author) !== 'you' && Date.now() - (e.updatedAt || e.createdAt || 0) < RECENT_MS);
+
+let outlineTimer, outlineSig = '';
+function queueOutline() {
+  if (outlineTimer) return;
+  outlineTimer = setTimeout(() => { outlineTimer = null; renderOutline(); }, 120);
+}
+// Type counts cover everything (so "Lines" counts every arrow); the rest count what can be listed.
+function renderFilterChips(all, els, working) {
+  const typeN = {}, authorN = {};
+  for (const e of all) { const g = GROUP_OF[e.type]; if (g) typeN[g] = (typeN[g] || 0) + 1; }
+  for (const e of els) { const a = e.author || 'agent'; authorN[a] = (authorN[a] || 0) + 1; }
+  const chip = (key, on, inner, n, title) =>
+    `<button class="sb-chip${on ? ' on' : ''}" data-f="${esc(key)}" aria-pressed="${on}" title="${esc(title)}">${inner}<span class="n">${n}</span></button>`;
+  // Only what is on the board, plus anything still switched on so it can be switched off.
+  const types = TYPE_GROUPS.filter(([k]) => typeN[k] || SBF.types.includes(k)).map(([k, name]) =>
+    chip(`type:${k}`, SBF.types.includes(k), `<svg viewBox="0 0 24 24">${TYPE_ICON[GROUP_ICON[k]]}</svg>${name}`, typeN[k] || 0, name));
+  const names = [...new Set([...Object.keys(authorN), ...SBF.authors])]
+    .sort((a, b) => (b === 'you') - (a === 'you') || (authorN[b] || 0) - (authorN[a] || 0) || a.localeCompare(b));
+  const authors = names.map((a) => chip(`author:${a}`, SBF.authors.includes(a), `${avatar(a)}<span class="nm">${a === 'you' ? 'You' : esc(a)}</span>`, authorN[a] || 0, a === 'you' ? 'Made by you' : `Made by ${a}`));
+  const nSel = els.filter((e) => S.selection.has(e.id)).length;
+  const nRecent = els.filter((e) => agentEdited(e, working)).length;
+  const quick = [
+    chip('sel', SBF.sel, 'Selected', nSel, 'Only what is selected on the canvas'),
+    chip('recent', SBF.recent, '<i class="pulse"></i>Agent edits', nRecent, 'Changed by an agent in the last 30 minutes, or being worked on now'),
+  ];
+  const row = (label, chips) => chips.length ? `<div class="sb-frow" role="group" aria-label="${label}"><span class="sb-flabel">${label}</span>${chips.join('')}</div>` : '';
+  $('#sbFilters').innerHTML = row('Type', types) + row('By', authors) + row('Show', quick);
+}
+function renderLayersBadge() {
+  const n = activeFilterCount();
+  $('#railLayersN').hidden = !n; $('#railLayersN').textContent = n || '';
+  $('#railLayersN').closest('.rail-btn').dataset.tip = n ? `Layers · ${n} filter${n > 1 ? 's' : ''} on` : 'Layers';
+}
+function clearOutlineFilters() {
+  $('#sbFilter').value = '';
+  Object.assign(SBF, { types: [], authors: [], sel: false, recent: false });
+  saveSBF(); renderOutline();
+}
+function toggleOutlineFilter(key) {
+  const [kind, val] = key.split(/:(.*)/s);
+  const flip = (arr) => { const i = arr.indexOf(val); if (i < 0) arr.push(val); else arr.splice(i, 1); };
+  if (kind === 'type') flip(SBF.types);
+  else if (kind === 'author') flip(SBF.authors);
+  else SBF[kind] = !SBF[kind];
+  saveSBF(); renderOutline();
+}
+$('#sbFilter').oninput = queueOutline;
+$('#sbFilter').onkeydown = (e) => { if (e.key === 'Escape') { e.target.value = ''; queueOutline(); e.target.blur(); } };
+$('#sbFiltersBtn').onclick = () => { SBF.open = !SBF.open; saveSBF(); renderOutline(); };
+$('#sbFilters').onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) toggleOutlineFilter(b.dataset.f); };
+$('#sbClear').onclick = clearOutlineFilters;
+
+// Layers reads the board as a document: the biggest text at the top is the title
+// (the text right under it a lede), each frame is a section, and elsewhere things
+// stacked directly under one another form a section whose top item is the heading
+// and the rest bullets. Sections read top to bottom by rows, left to right in a row.
+const STACK_GAP = 60;            // "directly below": at most this far under, overlapping columns
+const DOC_MEDIA = new Set(['html', 'embed', 'image', 'video', 'audio']);
+const SWATCHED = new Set(['note', 'rect', 'ellipse']);
+const textLines = (e) => (e.text || (e.type === 'embed' ? e.url : '') || '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+const firstOf = (e) => (e.type === 'arrow' ? arrowLabel(e) : textLines(e)[0]) || TYPE_NAME[e.type] || e.type;
+const restOf = (e) => (e.type === 'arrow' ? (e.text || '').replace(/\s+/g, ' ').trim() : textLines(e).slice(1).join(' '));
+const clip = (t, n) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+function arrowLabel(a) {
+  const end = (x) => { const t = x?.id && S.elements.get(x.id); return t ? clip(textLines(t)[0] || TYPE_NAME[t.type], 32) : 'a point'; };
+  return `${end(a.from)} → ${end(a.to)}`;
+}
+const docRect = (e) => {
+  if (e.type !== 'arrow') return rectOf(e);
+  const r = rectOf(e); return r && { x: r.x + r.w / 2, y: r.y + r.h / 2, w: 1, h: 1 }; // read at its midpoint
+};
+// Group into rows (things side by side at similar heights), then left to right.
+function readingOrder(nodes) {
+  const rows = [];
+  for (const n of [...nodes].sort((a, b) => a.r.y - b.r.y || a.r.x - b.r.x)) {
+    const row = rows[rows.length - 1];
+    if (row && n.r.y < row.y + Math.max(24, Math.min(row.h, n.r.h) * 0.5)) row.items.push(n);
+    else rows.push({ y: n.r.y, h: Math.max(n.r.h, 1), items: [n] });
+  }
+  return rows.flatMap((row) => row.items.sort((a, b) => a.r.x - b.r.x));
+}
+// Each element's parent is the closest element it sits directly under.
+function stackGroups(items) {
+  const parent = new Map();
+  for (const e of items) {
+    let best = null, bestGap = Infinity;
+    for (const p of items) {
+      if (p === e || p.y >= e.y) continue;
+      const gap = e.y - (p.y + p.h), ov = Math.min(e.x + e.w, p.x + p.w) - Math.max(e.x, p.x);
+      if (gap >= -8 && gap < STACK_GAP && ov > 0.5 * Math.min(e.w, p.w) && gap < bestGap) { best = p; bestGap = gap; }
+    }
+    if (best) parent.set(e.id, best);
+  }
+  const kids = new Map();
+  for (const [id, p] of parent) (kids.get(p.id) || kids.set(p.id, []).get(p.id)).push(S.elements.get(id));
+  // A stack reads as one heading with its whole column as bullets beneath it.
+  const descendants = (e) => (kids.get(e.id) || []).flatMap((k) => [k, ...descendants(k)]);
+  return items.filter((e) => !parent.has(e.id)).map((root) => ({
+    el: root, r: rectOf(root),
+    kids: readingOrder(descendants(root).map((k) => ({ el: k, r: rectOf(k), kids: [] }))),
+  }));
+}
+// Builds the tree for one container (the board, or a frame): frames hold what they contain.
+function docNodes(items, inFrame) {
+  const frames = items.filter((e) => e.type === 'frame');
+  const arrows = items.filter((e) => e.type === 'arrow' || e.type === 'draw');
+  const rest = items.filter((e) => e.type !== 'frame' && e.type !== 'arrow' && e.type !== 'draw');
+  const nodes = [
+    ...stackGroups(rest),
+    ...frames.map((f) => ({ el: f, r: rectOf(f), kids: docNodes(inFrame.get(f.id) || [], inFrame) })),
+    ...arrows.map((a) => ({ el: a, r: docRect(a) || { x: 0, y: 0, w: 1, h: 1 }, kids: [] })),
+  ];
+  return readingOrder(nodes);
+}
+function buildDoc(els) {
+  // The server stores absolute positions, so an element belongs to the smallest frame that fully contains it.
+  const frames = els.filter((e) => e.type === 'frame');
+  const inFrame = new Map(), owned = new Set();
+  for (const e of els) {
+    const r = rectOf(e); if (!r) continue;
+    let best = null;
+    for (const f of frames) if (f !== e && contains(f, r) && f.w * f.h > r.w * r.h && (!best || f.w * f.h < best.w * best.h)) best = f;
+    if (best) { (inFrame.get(best.id) || inFrame.set(best.id, []).get(best.id)).push(e); owned.add(e.id); }
+  }
+  let top = els.filter((e) => !owned.has(e.id));
+  // Title: the largest text with nothing above it; the text just under it is the lede.
+  const boxes = top.filter((e) => e.type !== 'arrow' && e.type !== 'draw');
+  const clear = (t) => !boxes.some((o) => o !== t && o.y + o.h <= t.y + 1);
+  const title = top.filter((e) => e.type === 'text' && clear(e))
+    .sort((a, b) => (b.fontSize || 20) - (a.fontSize || 20) || a.y - b.y)[0] || null;
+  let lede = null;
+  if (title) {
+    const bottom = title.y + title.h;
+    lede = top.filter((e) => e.type === 'text' && e !== title && e.y >= bottom - 8 && e.y - bottom < STACK_GAP
+      && Math.min(e.x + e.w, title.x + title.w) - Math.max(e.x, title.x) > 0)
+      .sort((a, b) => a.y - b.y)[0] || null;
+    top = top.filter((e) => e !== title && e !== lede);
+  }
+  return { title, lede, nodes: docNodes(top, inFrame) };
+}
+const docMark = (e) => SWATCHED.has(e.type) && (e.color || e.type === 'note')
+  ? `<span class="sw" style="background:${esc(fill(e.color, FILL.yellow))}"></span>`
+  : `<svg viewBox="0 0 24 24">${TYPE_ICON[e.type] || TYPE_ICON.rect}</svg>`;
+// A top-level node is a section heading, except lone artifacts/media and arrows, which are lines.
+const isLine = (n) => n.el.type === 'arrow' || n.el.type === 'draw' || (DOC_MEDIA.has(n.el.type) && !n.kids.length);
+
+function renderOutline() {
+  renderLayersBadge();
+  if (!sectionOpen('layers')) return;
+  const q = $('#sbFilter').value.trim().toLowerCase();
+  const all = [...S.elements.values()];
+  // Arrows are left out unless labelled (or "Lines" is on); unlabelled drawings too.
+  const showLines = SBF.types.includes('lines');
+  const els = all.filter((e) => !(e.type === 'arrow' || e.type === 'draw') || e.text || showLines);
+  const working = SBF.recent || SBF.open ? workingMap() : new Map();
+  const minute = SBF.recent || SBF.open ? Math.floor(Date.now() / 60000) : 0;
+  const sig = `${q}|${JSON.stringify(SBF)}|${minute}|${[...working.keys()].join(',')}|${[...S.selection].join(',')}|${all.map((e) => `${e.id}:${e.type}:${e.author || ''}:${e.editedBy || ''}:${e.updatedAt || 0}:${e.color || ''}:${e.fontSize || ''}:${e.text || ''}:${e.from?.id || ''}>${e.to?.id || ''}:${e.x | 0},${e.y | 0},${e.w | 0},${e.h | 0}`).join(';')}`;
+  if (sig === outlineSig) return;
+  outlineSig = sig;
+  const nActive = activeFilterCount();
+  $('#sbFiltersN').textContent = nActive || '';
+  $('#sbFiltersBtn').classList.toggle('on', !!nActive);
+  $('#sbFiltersBtn').setAttribute('aria-expanded', String(SBF.open));
+  $('#sbFilters').hidden = !SBF.open;
+  if (SBF.open) renderFilterChips(all, els, working);
+
+  const textMatch = (e) => !q || `${firstOf(e)} ${e.text || ''}`.toLowerCase().includes(q) || (TYPE_NAME[e.type] || '').toLowerCase().includes(q);
+  const match = (e) => textMatch(e)
+    && (!SBF.types.length || SBF.types.includes(GROUP_OF[e.type]))
+    && (!SBF.authors.length || SBF.authors.includes(e.author || 'agent'))
+    && (!SBF.sel || S.selection.has(e.id))
+    && (!SBF.recent || agentEdited(e, working));
+  const filtering = !!(q || nActive);
+  const doc = buildDoc(els);
+  // A node shows if it matches or anything under it does; then it's kept, dimmed, as context.
+  const visible = (n) => match(n.el) || n.kids.some(visible);
+  const cls = (e, base) => `dl ${base}${filtering && !match(e) ? ' ctx' : ''}${S.selection.has(e.id) ? ' sel' : ''}${e.id === docHover ? ' hover' : ''}`;
+  const attrs = (e, base) => `class="${cls(e, base)}" data-id="${esc(e.id)}" data-type="${e.type}"`;
+  const md = [];
+  const bullets = (nodes, depth) => {
+    const shown = nodes.filter(visible); if (!shown.length) return '';
+    return `<ul>${shown.map((n) => {
+      const first = firstOf(n.el), rest = clip(restOf(n.el), 90);
+      md.push(`${'  '.repeat(depth)}- **${first}**${restOf(n.el) ? ` ${restOf(n.el)}` : ''}`);
+      const icon = n.el.type === 'note' ? '' : `<svg viewBox="0 0 24 24">${TYPE_ICON[n.el.type] || TYPE_ICON.rect}</svg>`;
+      return `<li><div ${attrs(n.el, 'doc-li')} title="${esc(n.el.text || first)}">${icon}<span class="tx"><b>${esc(first)}</b>${rest ? ` <span class="rest">${esc(rest)}</span>` : ''}</span></div>${bullets(n.kids, depth + 1)}</li>`;
+    }).join('')}</ul>`;
+  };
+  let html = '';
+  if (doc.title && (!filtering || match(doc.title))) {
+    html += `<h2 ${attrs(doc.title, 'doc-title')}>${esc(textLines(doc.title).join(' '))}</h2>`;
+    md.push(`# ${textLines(doc.title).join(' ')}`);
+  }
+  if (doc.lede && (!filtering || match(doc.lede))) {
+    html += `<p ${attrs(doc.lede, 'doc-lede')}>${esc(textLines(doc.lede).join(' '))}</p>`;
+    md.push('', textLines(doc.lede).join(' '));
+  }
+  let prevLine = false; // consecutive lines (artifacts, arrows) form one list
+  for (const n of doc.nodes.filter(visible)) {
+    const e = n.el, first = firstOf(e), rest = restOf(e);
+    if (isLine(n)) {
+      html += `<div ${attrs(e, 'doc-line')} title="${esc(e.text || first)}"><svg viewBox="0 0 24 24">${TYPE_ICON[e.type] || TYPE_ICON.rect}</svg><span class="tx">${esc(first)}${e.type === 'arrow' && rest ? ` <span class="rest">${esc(rest)}</span>` : ''}</span><span class="kind">${esc(TYPE_NAME[e.type] || '')}</span></div>`;
+      if (!prevLine) md.push('');
+      prevLine = true;
+      md.push(e.type === 'arrow' ? `- ${first}${rest ? `: ${rest}` : ''}` : `- ${first} (${TYPE_NAME[e.type]})`);
+      continue;
+    }
+    const mark = e.type === 'text' ? '' : docMark(e);
+    const count = e.type === 'frame' ? `<span class="meta">${n.kids.length}</span>` : '';
+    html += `<section class="doc-sec"><div ${attrs(e, `doc-h${e.type === 'text' ? ' doc-h-text' : ''}`)}><div class="hd">${mark}<b>${esc(first)}</b>${count}</div>${rest ? `<p>${esc(clip(rest, 160))}</p>` : ''}</div>`;
+    prevLine = false;
+    md.push('', `## ${first}`, ...(rest ? ['', rest] : []), '');
+    html += `${bullets(n.kids, 0)}</section>`;
+  }
+  docMarkdown = md.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  const shown = els.filter(match).length;
+  $('#sbCount').textContent = els.length ? String(els.length) : '';
+  $('#sbCopyMd').disabled = !els.length;
+  $('#sbActive').hidden = !filtering;
+  // With the chips tucked away, name what's on so a filtered doc is never a mystery.
+  const what = SBF.open ? [] : [
+    ...TYPE_GROUPS.filter(([k]) => SBF.types.includes(k)).map(([, name]) => name),
+    ...SBF.authors.map((a) => (a === 'you' ? 'You' : a)),
+    ...(SBF.sel ? ['Selected'] : []), ...(SBF.recent ? ['Agent edits'] : []),
+  ];
+  $('#sbShown').textContent = `${shown} of ${els.length}${what.length ? ` · ${what.join(', ')}` : ' shown'}`;
+  $('#sbShown').title = $('#sbShown').textContent;
+  $('#sbOutline').innerHTML = html || `<p class="empty">${filtering ? 'Nothing matches these filters.' : 'Nothing here yet. Pick a tool below, or tag an agent with @.'}</p>`;
+}
+let docMarkdown = '', docHover = null;
+// Hovering a line outlines its element on the canvas and on the minimap.
+function setDocHover(id) {
+  if (id === docHover) return;
+  docHover = id;
+  for (const d of document.querySelectorAll('#sbOutline .dl.hover')) d.classList.remove('hover');
+  if (id) $(`#sbOutline .dl[data-id="${CSS.escape(id)}"]`)?.classList.add('hover');
+  renderHoverBox();
+  queueMinimap();
+}
+function renderHoverBox() {
+  const box = $('#hoverbox'), el = docHover && S.elements.get(docHover), r = el && rectOf(el);
+  box.hidden = !r;
+  if (r) Object.assign(box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+}
+$('#sbOutline').addEventListener('pointerover', (e) => setDocHover(e.target.closest('.dl[data-id]')?.dataset.id || null));
+$('#sbOutline').addEventListener('pointerleave', () => setDocHover(null));
+$('#sbOutline').onclick = (e) => {
+  const line = e.target.closest('.dl[data-id]'); if (!line) return;
+  const el = S.elements.get(line.dataset.id); if (!el) return;
+  S.selection = new Set([el.id]);
+  renderSelection(); sendPresence();
+  fitTo(rectOf(el), 1);
+};
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const ta = Object.assign(document.createElement('textarea'), { value: text });
+  ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); ta.select();
+  const ok = document.execCommand('copy'); ta.remove(); return ok;
+}
+$('#sbCopyMd').onclick = async () => {
+  outlineSig = ''; renderOutline();
+  const filtered = !$('#sbActive').hidden;
+  toast(await copyText(docMarkdown) ? `Copied as Markdown${filtered ? ' (what the filters show)' : ''}` : 'Could not copy to the clipboard');
 };
 
 function describe(el) {
@@ -496,8 +1034,6 @@ function renderFeed() {
   }
   if (!S.feed.length) list.innerHTML = '<li style="color:var(--muted)">Agent changes will show up here.</li>';
 }
-$('#feedBtn').onclick = () => { if ($('#feed').hidden) showTaskPanel(); else { $('#feed').hidden = true; S.thread = null; } };
-$('#feedClose').onclick = () => { $('#feed').hidden = true; S.thread = null; };
 
 let toastTimer;
 function toast(msg, onClick) {
@@ -527,6 +1063,12 @@ for (const c of SWATCHES) {
   b.onclick = () => updateElements([...S.selection], (el) => { el.color = c; });
   swatches.append(b);
 }
+$('#fontpick').onclick = (e) => {
+  const font = e.target.closest('button')?.dataset.font; if (!font) return;
+  const ids = [...S.selection].filter((id) => TEXT_TYPES.has(S.elements.get(id)?.type));
+  // 'draw' is the default, so it is stored by removing the field.
+  updateElements(ids, (el) => { if (font === 'draw') delete el.font; else el.font = font; });
+};
 $('#ctxbar').onclick = (e) => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
   const ids = [...S.selection];
@@ -836,6 +1378,7 @@ addEventListener('keydown', (e) => {
   if (S.editing || e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], dialog')) return;
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (e.key === ' ' && !S.space) { S.space = true; stage.classList.add('panning', 'passive'); e.preventDefault(); return; }
+  if (mod && e.key === '\\') { e.preventDefault(); toggleSidebar(); return; }
   if (mod && k === 'z') { e.preventDefault(); undoRedo(e.shiftKey); return; }
   if (mod && k === 'y') { e.preventDefault(); undoRedo(true); return; }
   if (mod && k === 'd') { e.preventDefault(); duplicate([...S.selection]); return; }
@@ -999,6 +1542,8 @@ addEventListener('resize', sendPresence);
   else fitTo(boundsOf([...S.elements.values()]), 1, false);
   connect();
   sendPresence();
+  renderFeed();
+  renderLayersBadge();
 })();
 
 
@@ -1090,7 +1635,7 @@ function onTask(task, created) {
   S.tasks.set(task.id, task);
   const last = task.messages[task.messages.length - 1];
   const prevLast = prev?.messages?.[prev.messages.length - 1];
-  const openHere = S.thread === task.id && !$('#feed').hidden;
+  const openHere = S.thread === task.id && sectionOpen('sessions');
   if (last && last.id !== prevLast?.id && last.from !== 'you' && !openHere) {
     toast(`${last.from === 'system' ? sessionName(task) : `${sessionName(task)}`}: ${last.text.replace(/\s+/g, ' ').slice(0, 100)}`, () => openThread(task.id));
   } else if (prev && prev.status !== task.status && task.status === 'waiting' && !openHere) toast(`${sessionName(task)} needs you`, () => openThread(task.id));
@@ -1118,7 +1663,7 @@ function renderTaskPill(n, el) {
   pill.innerHTML = `${avatar(task.agent)}${esc(sessionName(task))} · ${STATUS[task.status]}${more}${unread(task) ? '<b class="dot"></b>' : ''}`;
 }
 
-function showTaskPanel() { $('#feed').hidden = false; $('#thread').hidden = true; $('#feedMain').hidden = false; S.thread = null; renderFeed(); renderTasks(); }
+function showTaskPanel() { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; if (!sectionOpen('sessions')) setSidebar(true, 'sessions'); renderFeed(); renderTasks(); }
 
 function renderTasks() {
   const all = [...S.tasks.values()];
@@ -1151,7 +1696,7 @@ S.thread = null;
 function openThread(id) {
   if (!S.tasks.has(id)) return;
   S.thread = id;
-  $('#feed').hidden = false;
+  if (!sectionOpen('sessions')) setSidebar(true, 'sessions');
   $('#feedMain').hidden = true;
   $('#thread').hidden = false;
   renderThread(true);
@@ -1203,7 +1748,6 @@ $('#threadInput').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('#threadInput').blur();
 });
 $('#threadBack').onclick = showTaskPanel;
-$('#threadClose').onclick = () => { $('#feed').hidden = true; S.thread = null; };
 $('#threadDelete').onclick = () => { if (confirm('Delete this session and its conversation?')) fetch(`/api/tasks/${S.thread}?board=${BOARD}`, { method: 'DELETE' }); };
 $('#threadStop').onclick = () => fetch(`/api/tasks/${S.thread}/cancel?board=${BOARD}`, { method: 'POST' });
 $('#threadFocus').onclick = () => {

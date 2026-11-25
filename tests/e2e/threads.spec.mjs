@@ -71,7 +71,7 @@ test.describe('threads', () => {
     const board = boardFor(info);
     await open(page, board);
     const s = await start(request, board, 'pi', 'SLOW job');
-    await page.locator('#feedBtn').click();
+    await page.locator('#rail [data-section="sessions"]').click();
     await page.locator('#taskList li', { hasText: 'pi #1' }).click();
     await expect(agentSaid(page).first()).toHaveText('working on it');
     await page.locator('#threadInput').fill('use blue instead');
@@ -89,7 +89,7 @@ test.describe('threads', () => {
     const first = await session(request, board, s.id);
     expect(first.sessionId).toMatch(/^[0-9a-f-]{36}$/);
 
-    await page.locator('#feedBtn').click();
+    await page.locator('#rail [data-section="sessions"]').click();
     await page.locator('#taskList li', { hasText: 'claude #1' }).click();
     await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Reply to continue claude #1/);
     await page.locator('#threadInput').fill('one more thing');
@@ -126,7 +126,7 @@ test.describe('threads', () => {
 
     // Stopping one lets the queued one start.
     const running = (await session(request, board)).find((t) => t.status === 'running');
-    await page.locator('#feedBtn').click();
+    await page.locator('#rail [data-section="sessions"]').click();
     await page.locator('#taskList li', { hasText: `claude #${running.n}` }).click();
     await page.locator('#threadStop').click();
     await expect(page.locator('#threadWho .status')).toHaveText('stopped');
@@ -155,7 +155,7 @@ test.describe('threads', () => {
     await open(page, board);
     const s = await start(request, board, 'codex', 'FAIL please');
     await expect.poll(() => status(request, board, s.id)).toBe('failed');
-    await page.locator('#feedBtn').click();
+    await page.locator('#rail [data-section="sessions"]').click();
     await page.locator('#taskList li', { hasText: 'codex #1' }).click();
     await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('exited with code 3');
     await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('something broke');

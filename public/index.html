@@ -18,51 +18,90 @@
         </defs>
       </svg>
       <div id="overlay"></div>
+      <div id="hoverbox" class="hoverbox" hidden></div>
     </div>
     <div id="marquee" hidden></div>
   </div>
 
   <header id="topbar">
     <div class="brand">
-      <span class="logo">◆</span>
-      <span>jdraw</span>
       <select id="boardPicker" title="Board"></select>
       <span id="conn" class="conn" title="Connection">●</span>
     </div>
     <div id="agents" class="agents"></div>
   </header>
 
-  <aside id="feed" class="feed" hidden>
-    <div id="feedMain">
-      <div class="feed-head">Sessions &amp; activity <button id="feedClose" title="Close">×</button></div>
-      <h4>Agent sessions</h4>
-      <ol id="taskList" class="tasks"></ol>
-      <h4>Activity</h4>
-      <ol id="feedList"></ol>
+  <nav id="rail" class="rail" aria-label="Sidebar sections">
+    <div class="rail-logo" title="jdraw"><span class="logo">◆</span><span id="sbConn" class="conn" title="Connection">●</span></div>
+    <button class="rail-btn" data-section="boards" aria-pressed="false" aria-controls="sidebar" data-tip="Boards" aria-label="Boards">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></button>
+    <button class="rail-btn" data-section="layers" aria-pressed="false" aria-controls="sidebar" data-tip="Layers" aria-label="Layers">
+      <svg viewBox="0 0 24 24"><path d="M12 4l8.5 4.5L12 13 3.5 8.5z"/><path d="M3.5 12.5L12 17l8.5-4.5"/><path d="M3.5 16.5L12 21l8.5-4.5"/></svg><b id="railLayersN" class="rail-badge" hidden></b></button>
+    <button class="rail-btn" data-section="sessions" aria-pressed="false" aria-controls="sidebar" data-tip="Sessions" aria-label="Sessions">
+      <svg viewBox="0 0 24 24"><path d="M4 13.5l2.2-7.3A1.5 1.5 0 017.6 5h8.8a1.5 1.5 0 011.4 1.2l2.2 7.3V18a1.5 1.5 0 01-1.5 1.5h-13A1.5 1.5 0 014 18z"/><path d="M4 13.5h4.5l1.2 2h4.6l1.2-2H20"/></svg><b id="taskCount" class="rail-badge" hidden></b></button>
+    <span class="grow"></span>
+    <button id="helpBtn" class="rail-btn" data-tip="Connect an agent" aria-label="Connect an agent">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/></svg></button>
+  </nav>
+
+  <aside id="sidebar" class="sidebar" aria-label="Sidebar">
+    <div class="sb-head">
+      <span id="sbTitle" class="sb-name">Layers</span>
+      <span id="sbCount" class="sb-count"></span>
+      <span class="grow"></span>
+      <button id="sbNewBoard" class="sbtoggle" title="New board" aria-label="New board"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button id="sbCopyMd" class="sbtoggle" title="Copy as Markdown" aria-label="Copy as Markdown"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg></button>
+      <button id="sidebarClose" class="sbtoggle" title="Collapse (⌘\)" aria-label="Collapse sidebar"><svg viewBox="0 0 24 24"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg></button>
     </div>
-    <section id="thread" class="thread" hidden>
-      <div class="thread-head">
-        <button id="threadBack" title="All sessions">←</button>
-        <span id="threadWho"></span>
-        <span class="grow"></span>
-        <button id="threadFocus" title="Show what it's working on">Show</button>
-        <button id="threadLog" title="Raw run log">Log</button>
-        <button id="threadStop" class="danger" title="Stop this run">Stop</button>
-        <button id="threadDelete" class="danger" title="Delete this session and its thread">Delete</button>
-        <button id="threadClose" title="Close">×</button>
+    <section class="sb-pane" data-pane="boards">
+      <ol id="sbBoards" class="sb-list"></ol>
+    </section>
+    <section class="sb-pane" data-pane="layers">
+      <div class="sb-search">
+        <input id="sbFilter" class="sb-filter" type="search" placeholder="Filter…" autocomplete="off" spellcheck="false" />
+        <button id="sbFiltersBtn" class="sb-fbtn" title="Filter by type, author…" aria-label="Filters" aria-expanded="false" aria-controls="sbFilters"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><b id="sbFiltersN"></b></button>
       </div>
-      <div id="threadTitle" class="thread-title"></div>
-      <ol id="threadMsgs" class="msgs"></ol>
-      <form id="threadForm" class="composer">
-        <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
-        <button class="primary" title="Send (Enter)">Send</button>
-      </form>
+      <div id="sbFilters" class="sb-filters" hidden></div>
+      <div id="sbActive" class="sb-active" hidden><span id="sbShown"></span><button id="sbClear" class="sb-link">Clear</button></div>
+      <div id="sbOutline" class="sb-doc" aria-label="The board as a document"></div>
+    </section>
+    <section class="sb-pane" data-pane="sessions">
+      <div id="feedMain">
+        <h4>Agent sessions</h4>
+        <ol id="taskList" class="tasks"></ol>
+        <h4>Activity</h4>
+        <ol id="feedList"></ol>
+      </div>
+      <section id="thread" class="thread" hidden>
+        <div class="thread-head">
+          <button id="threadBack" title="All sessions">←</button>
+          <span id="threadWho"></span>
+          <span class="grow"></span>
+          <button id="threadFocus" title="Show what it's working on">Show</button>
+          <button id="threadLog" title="Raw run log">Log</button>
+          <button id="threadStop" class="danger" title="Stop this run">Stop</button>
+          <button id="threadDelete" class="danger" title="Delete this session and its thread">Delete</button>
+        </div>
+        <div id="threadTitle" class="thread-title"></div>
+        <ol id="threadMsgs" class="msgs"></ol>
+        <form id="threadForm" class="composer">
+          <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
+          <button class="primary" title="Send (Enter)">Send</button>
+        </form>
+      </section>
     </section>
   </aside>
 
   <div id="ctxbar" class="ctxbar" hidden>
     <div id="swatches" class="swatches"></div>
     <span class="sep"></span>
+    <div id="fontpick" class="fontpick" role="group" aria-label="Font">
+      <button data-font="draw" title="Draw: hand-drawn">Aa</button>
+      <button data-font="sans" title="Sans">Aa</button>
+      <button data-font="serif" title="Serif">Aa</button>
+      <button data-font="mono" title="Mono">Aa</button>
+    </div>
+    <span class="sep fontsep"></span>
     <button data-act="front" title="Bring to front (])">Front</button>
     <button data-act="back" title="Send to back ([)">Back</button>
     <button data-act="tag" class="tagbtn" title="Tag an agent to work on this (@)">@ Tag agent</button>
@@ -94,17 +133,16 @@
     <span class="sep"></span>
     <button id="tagBtn" title="Tag an agent (@)">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.5 6.9"/></svg></button>
-    <button id="feedBtn" title="Tasks & activity">
-      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span id="taskCount" class="count" hidden></span></button>
-    <button id="helpBtn" title="Connect an agent">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/></svg></button>
   </nav>
 
   <div id="zoomCtl" class="zoomctl">
     <button id="zoomOut" title="Zoom out (⌘−)">−</button>
     <button id="zoomLabel" title="Zoom to fit (⇧1)">100%</button>
     <button id="zoomIn" title="Zoom in (⌘+)">+</button>
+    <span class="sep"></span>
+    <button id="minimapBtn" title="Minimap" aria-label="Minimap" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M9 4.5L3.5 6.5v13l5.5-2 6 2 5.5-2v-13l-5.5 2z"/><path d="M9 4.5v13M15 6.5v13"/></svg></button>
   </div>
+  <div id="minimap" class="minimap" hidden><canvas aria-label="Minimap: click or drag to move around the board"></canvas></div>
 
   <dialog id="help">
     <h2>Connect an agent</h2><p>Quickest: run <code>npm run connect</code> in the jdraw folder.</p>
@@ -112,7 +150,7 @@
     <pre id="helpCmds"></pre>
     <p>No MCP? Any agent with a shell can use the CLI: <code>bin/jdraw.mjs read</code></p>
     <h3>Shortcuts</h3>
-    <p class="keys">@ tag an agent (or write @claude / @codex / @pi in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · P pen · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · paste images</p>
+    <p class="keys">@ tag an agent (or write @claude / @codex / @pi in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · P pen · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
     <form method="dialog"><button>Close</button></form>
   </dialog>
 

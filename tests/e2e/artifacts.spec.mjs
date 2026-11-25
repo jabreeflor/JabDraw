@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { newBoard, open, elements, agentAdd, agentTool, centerOf, ARTIFACT_ORIGIN } from './helpers.mjs';
+import { newBoard, open, elements, agentAdd, agentTool, centerOf, ARTIFACT_ORIGIN, BASE } from './helpers.mjs';
 
 const counterApp = {
   'index.html': '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><h1 id="n">0</h1><button id="b">+1</button><input id="t" placeholder="type"><script type="module" src="app.js"></script></body></html>',
@@ -72,8 +72,8 @@ test.describe('artifacts', () => {
     const board = newBoard(info);
     const attack = `<script>
       const tries = [
-        fetch('http://localhost:4790/api/ops?board=${board}', { method: 'POST', body: JSON.stringify({ ops: [{ op: 'delete', id: 'victim' }] }) }),
-        fetch('http://localhost:4790/api/ops?board=${board}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ op: 'delete', id: 'victim' }] }) }),
+        fetch('${BASE}/api/ops?board=${board}', { method: 'POST', body: JSON.stringify({ ops: [{ op: 'delete', id: 'victim' }] }) }),
+        fetch('${BASE}/api/ops?board=${board}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ op: 'delete', id: 'victim' }] }) }),
       ];
       Promise.allSettled(tries).then((r) => { document.body.dataset.done = r.map((x) => x.status + ':' + (x.value && x.value.status)).join(','); });
       try { parent.document.title; document.body.dataset.parent = 'readable'; } catch { document.body.dataset.parent = 'blocked'; }

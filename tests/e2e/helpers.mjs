@@ -1,14 +1,27 @@
 // Shared helpers: each test gets its own board so tests never see each other's work.
 import { expect } from '@playwright/test';
 
-export const ARTIFACT_ORIGIN = 'http://localhost:4791';
+export const TEST_PORT = Number(process.env.JDRAW_TEST_PORT || 4790);
+export const BASE = `http://localhost:${TEST_PORT}`;
+export const ARTIFACT_ORIGIN = `http://localhost:${TEST_PORT + 1}`;
 
 export function newBoard(testInfo) {
   return `t${testInfo.workerIndex}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** Opens the canvas on a board and waits for it to be live. */
-export async function open(page, board) {
+/** Opens the canvas on a board and waits for it to be live. The icon rail is always
+ *  there; its panel starts collapsed so canvas tests have the most room. Pass
+ *  { sidebar: true } to open the Layers section, or a section name ('boards',
+ *  'layers', 'sessions') to open that one. */
+export async function open(page, board, { sidebar = false } = {}) {
+  const section = sidebar === true ? 'layers' : sidebar || '0';
+  // Seed the sidebar state once per page, so reloads keep whatever the test changed.
+  await page.addInitScript((v) => {
+    if (sessionStorage.getItem('jdraw:test-seeded')) return;
+    sessionStorage.setItem('jdraw:test-seeded', '1');
+    localStorage.setItem('jdraw:sidebar', v);
+    if (v !== '0') localStorage.setItem('jdraw:sidebar-last', v);
+  }, section);
   await page.goto(`/?board=${board}`);
   await expect(page.locator('#conn.ok')).toBeVisible();
 }
@@ -63,4 +76,11 @@ export async function paste(page, { text, files = [] }) {
 export async function session(request, board, id) {
   const { tasks } = await (await request.get(`/api/tasks?board=${board}`)).json();
   return id ? tasks.find((t) => t.id === id) : tasks;
+}
+
+/** The Layers doc, line by line: each line's bold/first text, with "~" in front
+ *  of lines kept only as dimmed context for what matches under them. */
+export function docLines(page) {
+  return page.$$eval('#sbOutline .dl', (els) => els.map((e) => (e.classList.contains('ctx') ? '~' : '')
+    + (e.querySelector('b') || e.querySelector('.tx') || e).textContent.replace(/\s+/g, ' ').trim()));
 }
