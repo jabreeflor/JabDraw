@@ -32,6 +32,8 @@ test.describe('fonts', () => {
     expect(res.ok()).toBe(true);
     expect((await res.body()).subarray(0, 4).toString('latin1')).toBe('wOF2');
     expect((await request.get('/fonts/OFL.txt')).ok()).toBe(true);
+    // Vietnamese letters come from Patrick Hand too, not a mid-word fallback to sans.
+    expect(await page.evaluate(async () => (await document.fonts.load('16px "Patrick Hand"', 'Tiếng Việt')).some((f) => f.unicodeRange.includes('1EA0')))).toBe(true);
 
     for (const sel of ['.el[data-id="n1"] .content', '.el[data-id="t1"] .content', '.el[data-id="r1"] .content', '.el[data-id="f1"] > .label', '#lines g[data-id="a1"] text']) {
       expect(isDraw(await family(page, sel)), sel).toBe(true);
