@@ -22,6 +22,13 @@
       "args": ["tests/fixtures/fake-opencode.mjs", "{prompt}"],
       "resumeArgs": ["tests/fixtures/fake-opencode.mjs", "--session", "{sessionId}", "{prompt}"],
       "outputFormat": "opencode"
+    },
+    "agy": {
+      "cmd": "node",
+      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "{prompt}"],
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "--conversation", "{sessionId}", "--resume", "{prompt}"],
+      "sessionFromOutput": "\"conversation_id\"\\s*:\\s*\"([0-9a-f-]{36})\"",
+      "jsonResult": "response"
     }
   }
 }
