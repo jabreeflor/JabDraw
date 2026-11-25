@@ -56,6 +56,7 @@ function agentName(raw) {
   if (n.includes('claude')) return 'claude';
   if (n.includes('opencode')) return 'opencode';
   if (n.includes('codex')) return 'codex';
+  if (n === 'agy' || n.includes('antigravity')) return 'agy';
   if (n === 'pi' || n.startsWith('pi-') || n.includes('pi-coding') || n.includes('pi agent')) return 'pi';
   return n.replace(/[^a-z0-9_-]/g, '').slice(0, 24) || 'agent';
 }
