@@ -1,12 +1,12 @@
 # jdraw
 
-An infinite canvas you share with your coding agents. You sketch, they build: sticky notes, flows, frames, and working prototypes, videos and live pages you can click, type and play in right on the canvas. Tag Claude Code, Codex or Pi on anything, and talk to them in a thread while they work.
+An infinite canvas you share with your coding agents. You sketch, they build: sticky notes, flows, frames, and working prototypes, videos and live pages you can click, type and play in right on the canvas. Tag Claude Code, Codex, Pi or Antigravity (`agy`) on anything, and talk to them in a thread while they work.
 
 It doesn't depend on any one harness. Agents reach it three ways, all backed by the same tools:
 
 | Way in | Use it for |
 | --- | --- |
-| **MCP (stdio)** `bin/jdraw-mcp.mjs` | Claude Code, Codex, Pi, or anything that launches MCP servers. Starts the jdraw server for you if it isn't running. |
+| **MCP (stdio)** `bin/jdraw-mcp.mjs` | Claude Code, Codex, Pi, Antigravity, or anything that launches MCP servers. Starts the jdraw server for you if it isn't running. |
 | **MCP (HTTP)** `http://localhost:4747/mcp` | Harnesses that prefer a URL. Needs the server running. |
 | **CLI** `bin/jdraw.mjs` | Any agent with a shell, no MCP needed. |
 
@@ -38,7 +38,7 @@ When it opens, the app reuses a jdraw server already on port 4747, such as one a
 ## Plug in your agents
 
 ```bash
-npm run connect                  # registers "jdraw" with claude, codex and pi (whichever are installed)
+npm run connect                  # registers "jdraw" with claude, codex, pi and agy (whichever are installed)
 npm run connect -- claude        # just one
 npm run connect -- --dry-run     # print the commands instead
 npm run connect -- --remove      # undo
@@ -50,19 +50,20 @@ By hand (absolute paths):
 claude mcp add -s user jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent claude
 codex mcp add jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent codex
 pi mcp add jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent pi
+agy mcp add jdraw -- node /path/to/jdraw/bin/jdraw-mcp.mjs --agent agy
 ```
 
 `--agent` is the name shown on the canvas next to that agent's work. Restart open agent sessions after connecting.
 
 ## Agent sessions and threads
 
-Select something (or nothing, for the whole board) and press **@**, or click **@ Tag agent**, or an agent's chip at the top right. Pick Claude, Codex or Pi, say what you want. Writing `@codex make this darker` in a note does the same, with that note as the target.
+Select something (or nothing, for the whole board) and press **@**, or click **@ Tag agent**, or an agent's chip at the top right. Pick Claude, Codex, Pi or agy, say what you want. Writing `@codex make this darker` in a note does the same, with that note as the target.
 
 Each tag starts a **session**: `claude #1`, `claude #2`, `codex #1`… A harness can run several sessions at once (3 by default), each with its own conversation thread.
 
 - **Talk while it works.** Open a session (its pill on the canvas, the sessions panel, or the toast) and type. Your message reaches the agent on its next canvas tool call, attached to the result as `humanMessages`.
 - **It talks back.** Agents post progress and answers with `canvas_reply`, and can stop to ask you with `canvas_ask`. The session shows **needs you** until you answer.
-- **Keep going after it's done.** Replying to a finished session resumes the same harness session, with the full context of the conversation: Claude `--resume`, Codex `exec resume`, Pi `--session-id`. In the tag dialog, choose an existing session to continue it instead of starting a new one.
+- **Keep going after it's done.** Replying to a finished session resumes the same harness session, with the full context of the conversation: Claude `--resume`, Codex `exec resume`, Pi `--session-id`, agy `--conversation`. In the tag dialog, choose an existing session to continue it instead of starting a new one.
 - **See what they're touching.** While a session runs, its tagged elements glow in the agent's colour, and so does anything an agent edits.
 - **Stop or clear.** Stop a running session from its thread; delete finished ones.
 
@@ -73,6 +74,7 @@ Background sessions are limited to the canvas: they can read files in the projec
 | Claude Code | `claude -p … --session-id <id>` (then `--resume <id>`) `--mcp-config <jdraw> --strict-mcp-config --allowedTools mcp__jdraw__* Read Grep Glob` |
 | Codex | `codex exec` (then `codex exec resume <id>`) with jdraw added by `-c mcp_servers.jdraw…`, its tools pre-approved, `sandbox_mode="read-only"` |
 | Pi | `pi -p --session-id <id> --tools read,grep,find,ls,codemode,mcp__jdraw__*` (uses the server from `npm run connect`) |
+| Antigravity | `agy -p --output-format json` (then `--conversation <id>`) with `--settings` allowing `mcp(jdraw/*)` and `read_file(*)` and denying `write_file`, `command`, `execute_url`, `download_url` and `unsandboxed`. Uses the server from `npm run connect`, since agy only reads MCP servers from its own config. Other MCP servers you've added to agy stay available to it: agy's deny rules override allow rules, so they can't be blocked without blocking jdraw |
 
 To change these, give sessions more access, or add another harness, create `jdraw.config.json` here:
 
@@ -174,7 +176,7 @@ npm run test:report                              # last run's report, with trace
 | `artifacts` | multi-file apps (css, ES modules, localStorage), state kept when moved, errors reported to agents and cleared on fix, own origin (can't touch the canvas), folders without path escapes, header rename/open/reload, when artifacts take the mouse, pinch-zoom over them, video playback |
 | `threads` | tagging from the canvas, the working glow and pills, ask-and-answer from the pill, messages reaching a running agent, resuming a finished session, continuing from the tag dialog, parallel sessions and the queue, stopping, `@mentions`, failures, deleting |
 
-The tests run their own jdraw on ports 4790/4791 with throwaway data (`.e2e-data`), so they never touch your boards. Agent sessions use `tests/fixtures/fake-agent.mjs`, a scripted stand-in that jdraw launches exactly like Claude, Codex or Pi (via `tests/fixtures/jdraw.config.json`), so they cost no tokens and run in seconds. They don't check that the real CLIs still accept jdraw's flags; after updating a harness, tag it once on a scratch board.
+The tests run their own jdraw on ports 4790/4791 with throwaway data (`.e2e-data`), so they never touch your boards. Agent sessions use `tests/fixtures/fake-agent.mjs`, a scripted stand-in that jdraw launches exactly like Claude, Codex, Pi or agy (via `tests/fixtures/jdraw.config.json`), so they cost no tokens and run in seconds. They don't check that the real CLIs still accept jdraw's flags; after updating a harness, tag it once on a scratch board.
 
 ## Layout
 
@@ -189,11 +191,11 @@ lib/paths.mjs       where data lives (~/.jdraw)
 lib/client.mjs      finds or starts the server for the CLI and bridge
 bin/jdraw.mjs       CLI
 bin/jdraw-mcp.mjs   stdio MCP bridge
-bin/connect.mjs     registers jdraw with Claude Code, Codex and Pi
+bin/connect.mjs     registers jdraw with Claude Code, Codex, Pi and Antigravity
 public/             the canvas UI (vanilla JS); icons/ has the harness logos
 tests/e2e/          Playwright tests; tests/fixtures/ has the fake agent and media
 ```
 
 Env: `JDRAW_PORT` (default 4747), `JDRAW_CONFIG` (harness config file), `JDRAW_ARTIFACT_PORT` (default port + 1), `JDRAW_DATA` (default `~/.jdraw`), `JDRAW_BOARD` (default board), `JDRAW_WORKDIR` (fallback project folder), `JDRAW_URL` / `JDRAW_AGENT` / `JDRAW_TASK` (CLI and bridge). Both servers listen only on 127.0.0.1, and the canvas API refuses writes from other web origins.
 
-The Claude and Codex marks in `public/icons` are their makers' trademarks, used to label those harnesses; Pi's logo is from pi.dev.
+The Claude and Codex marks in `public/icons` are their makers' trademarks, used to label those harnesses; Pi's logo is from pi.dev. Antigravity is shown with a plain initial rather than its logo.

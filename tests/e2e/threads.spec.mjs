@@ -165,3 +165,30 @@ test.describe('threads', () => {
     await expect.poll(async () => (await session(request, board)).length).toBe(0);
   });
 });
+
+test.describe('agy (Antigravity)', () => {
+  // agy picks its own conversation id and prints one JSON object: jdraw must take the
+  // reply from "response" (not show raw JSON) and resume with the id it printed.
+  test('shows the JSON reply as text and resumes the same conversation', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'for agy' }], 'you');
+    await open(page, board);
+    const s = await start(request, board, 'agy', 'Add a note next to this', [target.id]);
+
+    const notes = await waitForElements(request, board, 'note', 2);
+    expect(notes.find((n) => n.text === 'fake note').author).toBe('agy');
+    await expect.poll(() => status(request, board, s.id), { timeout: 15_000 }).toBe('done');
+    const done = await session(request, board, s.id);
+    expect(done.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    const final = done.messages.filter((m) => m.from === 'agy').pop().text;
+    expect(final).toContain('Added fake note');
+    expect(final).not.toContain('conversation_id');
+
+    await page.locator('#rail [data-section="sessions"]').click();
+    await page.locator('#taskList li', { hasText: 'agy #1' }).click();
+    await page.locator('#threadInput').fill('make it bigger');
+    await page.keyboard.press('Enter');
+    await expect(agentSaid(page).last()).toContainText(`resumed ${done.sessionId}: make it bigger`, { timeout: 15_000 });
+    expect((await session(request, board, s.id)).sessionId).toBe(done.sessionId);
+  });
+});

@@ -2,7 +2,7 @@
   "name": "jdraw",
   "version": "0.2.0",
   "private": true,
-  "description": "An infinite canvas you share with your coding agents: Claude Code, Codex, Pi or any MCP/CLI harness.",
+  "description": "An infinite canvas you share with your coding agents: Claude Code, Codex, Pi, Antigravity or any MCP/CLI harness.",
   "type": "module",
   "engines": {
     "node": ">=20"

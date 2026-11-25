@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for Claude/Codex/Pi in the e2e tests. jdraw launches it exactly like
+// A stand-in for Claude/Codex/Pi/agy in the e2e tests. jdraw launches it exactly like
 // a real harness (see tests/fixtures/jdraw.config.json) and it talks to jdraw the
 // same way, through the agent tools. What it does is scripted by the prompt:
 //   ASK   -> asks "Which colour?" with canvas_ask, then adds a note in that colour
@@ -11,8 +11,18 @@
 const argv = process.argv.slice(2);
 const arg = (k) => { const i = argv.indexOf(k); return i > -1 ? argv[i + 1] : undefined; };
 const agent = arg('--agent') || process.env.JDRAW_AGENT;
-const session = arg('--session');
 const resumed = argv.includes('--resume');
+// --agy-json: behave like `agy -p --output-format json`: pick its own conversation id
+// (or take --conversation when resuming) and print one JSON object with the reply.
+const agyJson = argv.includes('--agy-json');
+const session = agyJson ? (arg('--conversation') || crypto.randomUUID()) : arg('--session');
+if (agyJson) {
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(' '));
+  process.on('exit', (code) => {
+    if (code === 0) process.stdout.write(JSON.stringify({ conversation_id: session, status: 'SUCCESS', response: lines.join('\n') + '\n', num_turns: 1 }) + '\n');
+  });
+}
 const prompt = argv[argv.length - 1];
 const task = process.env.JDRAW_TASK;
 const base = process.env.JDRAW_URL;

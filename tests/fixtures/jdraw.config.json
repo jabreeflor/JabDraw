@@ -4,18 +4,85 @@
   "harnesses": {
     "claude": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "--resume", "{prompt}"]
+      "args": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "claude",
+        "--session",
+        "{sessionId}",
+        "{prompt}"
+      ],
+      "resumeArgs": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "claude",
+        "--session",
+        "{sessionId}",
+        "--resume",
+        "{prompt}"
+      ]
     },
     "codex": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "--resume", "{prompt}"]
+      "args": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "codex",
+        "--session",
+        "{sessionId}",
+        "{prompt}"
+      ],
+      "resumeArgs": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "codex",
+        "--session",
+        "{sessionId}",
+        "--resume",
+        "{prompt}"
+      ]
     },
     "pi": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "--resume", "{prompt}"]
+      "args": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "pi",
+        "--session",
+        "{sessionId}",
+        "{prompt}"
+      ],
+      "resumeArgs": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "pi",
+        "--session",
+        "{sessionId}",
+        "--resume",
+        "{prompt}"
+      ]
+    },
+    "agy": {
+      "cmd": "node",
+      "args": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "agy",
+        "--agy-json",
+        "{prompt}"
+      ],
+      "resumeArgs": [
+        "tests/fixtures/fake-agent.mjs",
+        "--agent",
+        "agy",
+        "--agy-json",
+        "--conversation",
+        "{sessionId}",
+        "--resume",
+        "{prompt}"
+      ],
+      "sessionFromOutput": "\"conversation_id\"\\s*:\\s*\"([0-9a-f-]{36})\"",
+      "jsonResult": "response"
     }
   }
 }

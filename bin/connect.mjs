@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Registers jdraw as an MCP server named "jdraw" with each harness.
 //   npm run connect                  -> every harness found on PATH
-//   npm run connect -- claude pi     -> just these
+//   npm run connect -- claude agy    -> just these
 //   npm run connect -- --dry-run     -> print the commands only
 //   npm run connect -- --remove      -> unregister
 import { execFileSync } from 'node:child_process';
@@ -22,6 +22,8 @@ const HARNESSES = {
   claude: (n) => remove ? ['claude', ['mcp', 'remove', '-s', 'user', n]] : ['claude', ['mcp', 'add', '-s', 'user', n, '--', node, bridge, '--agent', 'claude']],
   codex: (n) => remove ? ['codex', ['mcp', 'remove', n]] : ['codex', ['mcp', 'add', n, '--', node, bridge, '--agent', 'codex']],
   pi: (n) => remove ? ['pi', ['mcp', 'remove', n]] : ['pi', ['mcp', 'add', n, '--', node, bridge, '--agent', 'pi']],
+  // Antigravity: flags must come before the name; `--` lets the bridge's own flags through.
+  agy: (n) => remove ? ['agy', ['mcp', 'remove', n]] : ['agy', ['mcp', 'add', n, '--', node, bridge, '--agent', 'agy']],
 };
 
 const onPath = (bin) => { try { execFileSync('which', [bin], { stdio: 'ignore' }); return true; } catch { return false; } };
