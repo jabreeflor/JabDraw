@@ -22,6 +22,10 @@ Or don't: the first agent that uses jdraw starts it. Boards live in `~/.jdraw` (
 
 Each board has a project folder that agents run in. It's set from the first agent that works on the board; change it with `bin/jdraw.mjs workdir /path/to/project --board name`.
 
+Use **Export current board** in the board picker to download a `.jdraw.json` file. To export a different board, right-click its row in the Boards sidebar and choose **Export board**. **Import board…** opens the file as a new board and adds a numeric suffix if the name is taken.
+
+Board files carry canvas elements, locally uploaded media, and HTML stored on the canvas. Links still point to their original URLs. Folder-linked artifacts appear as placeholders. Agent sessions and project folders stay with the original board. Board files can be up to 128 MiB. HTML artifacts run when the board opens, so import files from sources you trust.
+
 ## Desktop app
 
 jdraw also runs as a standalone desktop app (Tauri). It bundles its own Node, so it works without Node installed.
