@@ -656,4 +656,26 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 .minidlg .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .minidlg .row button { border: 1px solid var(--line); background: var(--panel); padding: 7px 14px; border-radius: 8px; cursor: pointer; color: var(--ink); }
 .minidlg .row .primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+
+.brand:has(.app-update:not([hidden])) select { max-width: min(28vw, 180px); }
+.app-update {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  color: var(--muted); font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+.app-update[hidden] { display: none; }
+.app-update svg { width: 13px; height: 13px; }
+.app-update:hover { color: var(--ink); border-color: var(--accent); }
+.app-update[data-available] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.update-dialog { width: min(500px, calc(100vw - 28px)); }
+.update-dialog h4 { margin: 0 0 8px; font-size: 13px; }
+#appUpdateVersion { margin-bottom: 6px; }
+#appUpdateNotes {
+  max-height: min(40vh, 320px); overflow: auto; overflow-wrap: anywhere; user-select: text;
+  padding: 12px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 6px;
+  white-space: pre-wrap; background: var(--panel); font-size: 13px; line-height: 1.5;
+}
+.update-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.update-actions a { color: var(--accent); font-size: 12px; }
+.update-actions button:disabled { opacity: .6; cursor: wait; }
 .minidlg .row .danger-btn { background: #c33; color: #fff; border-color: transparent; }

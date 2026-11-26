@@ -27,6 +27,10 @@
     <div class="brand">
       <select id="boardPicker" title="Board"></select>
       <span id="conn" class="conn" title="Connection">●</span>
+      <button id="appUpdateButton" class="app-update" type="button" aria-haspopup="dialog" title="Updates and changelog" hidden>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3m-4 4 4-4 4 4"/></svg>
+        <span></span>
+      </button>
     </div>
     <div id="agents" class="agents"></div>
   </header>
@@ -154,6 +158,26 @@
     <form method="dialog"><button>Close</button></form>
   </dialog>
 
+  <dialog id="appUpdateDialog" class="minidlg update-dialog" aria-labelledby="appUpdateTitle">
+    <form method="dialog">
+      <h3 id="appUpdateTitle">App updates</h3>
+      <p id="appUpdateVersion" class="muted"></p>
+      <p id="appUpdateStatus" role="status"></p>
+      <section id="appUpdateChanges" aria-labelledby="appUpdateChangesTitle" hidden>
+        <h4 id="appUpdateChangesTitle">Changelog</h4>
+        <div id="appUpdateNotes" tabindex="0"></div>
+      </section>
+      <div class="update-actions">
+        <a id="appUpdateRelease" href="https://github.com/jabreeflor/jdraw/releases" target="_blank" rel="noopener noreferrer">GitHub releases ↗</a>
+        <div class="row">
+          <button id="appUpdateCheck" type="button">Check again</button>
+          <button id="appUpdateInstall" type="button" class="primary" hidden></button>
+          <button autofocus>Close</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="tagDialog" class="tagdlg">
     <form id="tagForm" method="dialog">
       <h3>Tag an agent</h3>
@@ -202,5 +226,6 @@
   <button id="mentionChip" class="mention-chip" type="button" hidden></button>
   <div id="toast" class="toast" hidden></div>
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/updates.js"></script>
 </body>
 </html>
