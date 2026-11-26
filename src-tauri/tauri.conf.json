@@ -23,7 +23,8 @@
       "../package.json": "app/package.json",
       "../lib/": "app/lib/",
       "../bin/": "app/bin/",
-      "../public/": "app/public/"
+      "../public/": "app/public/",
+      "../desktop-cli/jdraw": "cli/jdraw"
     },
     "macOS": { "minimumSystemVersion": "11.0" }
   }
