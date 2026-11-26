@@ -141,9 +141,12 @@ fn main() {
         .manage(Server(Mutex::new(None)));
     #[cfg(target_os = "macos")]
     let builder = builder
-        .plugin(tauri_plugin_dialog::init())
-        .manage(updater::InstallInProgress::default())
-        .invoke_handler(tauri::generate_handler![updater::check_update, updater::install_update])
+        .manage(updater::Updater::default())
+        .invoke_handler(tauri::generate_handler![
+            updater::check_update,
+            updater::download_update,
+            updater::install_update
+        ])
         .on_menu_event(updater::on_menu_event);
 
     let app = builder
@@ -154,6 +157,7 @@ fn main() {
             {
                 updater::allow_canvas_commands(app.handle(), port)?;
                 updater::add_menu_item(app)?;
+                thread::spawn(updater::clean_stale_stages);
             }
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("jdraw")
@@ -205,6 +209,8 @@ fn main() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             stop_server(handle);
+            #[cfg(target_os = "macos")]
+            updater::install_on_quit(handle);
         }
     });
 }

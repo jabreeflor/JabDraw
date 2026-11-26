@@ -657,30 +657,108 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 .minidlg .row button { border: 1px solid var(--line); background: var(--panel); padding: 7px 14px; border-radius: 8px; cursor: pointer; color: var(--ink); }
 .minidlg .row .primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 
-.rail-btn.rail-update {
-  align-content: center; gap: 1px; font: inherit; font-size: 9px; line-height: 11px; font-weight: 650;
-  background: var(--accent); color: var(--on-accent);
-}
-.rail-update:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, var(--ink)); }
-.rail-update:disabled { cursor: wait; }
-.rail-update svg { width: 16px; height: 16px; }
-.rail-update[aria-busy="true"] svg { display: none; }
-.rail-update[aria-busy="true"]::before {
-  content: ''; width: 11px; height: 11px; margin: 2px; border: 1.5px solid currentColor;
-  border-right-color: transparent; border-radius: 50%; animation: update-spin .75s linear infinite;
-}
-@keyframes update-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .rail-update[aria-busy="true"]::before { animation: none; } }
-
-.changelog-dialog { width: min(500px, calc(100vw - 28px)); }
-.changelog-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-.changelog-actions a { color: var(--accent); font-size: 12px; }
-.changelog-actions button:disabled { opacity: .6; cursor: wait; }
-#appUpdateVersion { margin-bottom: 6px; }
-#appUpdateChangesTitle { margin: 0 0 8px; font-size: 13px; }
-#appUpdateNotes {
-  max-height: min(40vh, 320px); overflow: auto; overflow-wrap: anywhere; user-select: text;
-  padding: 12px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 6px;
-  white-space: pre-wrap; background: var(--panel); font-size: 13px; line-height: 1.5;
-}
 .minidlg .row .danger-btn { background: #c33; color: #fff; border-color: transparent; }
+
+/* ---- Desktop updates --------------------------------------------------------
+   One solid accent disc in an otherwise monochrome rail: impossible to miss,
+   still the same 38px target as its neighbours. */
+.rail-update svg { width: 28px; height: 28px; stroke: var(--on-accent); stroke-width: 2; }
+.rail-update .disc { fill: var(--accent); stroke: none; }
+.rail-update .ic-get, .rail-update[data-state="available"] .ic-ready { display: none; }
+.rail-update[data-state="available"] .ic-get { display: block; }
+.rail-btn.rail-update:hover { background: none; }
+.rail-update:hover:not(:disabled) .disc { fill: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
+.rail-update:active:not(:disabled) svg { transform: scale(.94); }
+.rail-update::before {
+  content: ''; position: absolute; inset: 5px; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.rail-update[data-state="ready"]::before { animation: update-halo 2.4s ease-out 3; }
+@keyframes update-halo { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
+.rail-update .ic-busy { display: none; }
+.rail-update[aria-busy="true"] { cursor: progress; }
+.rail-update[aria-busy="true"] svg { display: none; }
+.rail-update[aria-busy="true"] .ic-busy { display: block; }
+.rail-update .arc { fill: none; stroke-dasharray: 24 11; transform-origin: 12px 12px; animation: update-spin .8s linear infinite; }
+@keyframes update-spin { to { transform: rotate(360deg); } }
+/* A small dot on "What's new" while there's something to install. */
+.rail-dot {
+  display: none; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--panel);
+}
+#appChangelogButton.has-update .rail-dot { display: block; }
+@media (prefers-reduced-motion: reduce) {
+  .rail-update[data-state="ready"]::before, .rail-update .arc, .wn-banner-ic { animation: none !important; }
+}
+
+.whatsnew { width: min(540px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
+.whatsnew form { display: flex; flex-direction: column; max-height: min(78vh, 640px); }
+.wn-head { display: flex; align-items: center; gap: 12px; padding: 18px 18px 14px 20px; }
+.wn-head > div { flex: 1; min-width: 0; }
+.wn-head h3 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.005em; }
+.wn-ver { margin: 2px 0 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wn-mark {
+  width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; flex: none;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--accent); font-size: 18px;
+}
+dialog form .wn-close {
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none;
+  color: var(--muted); display: grid; place-items: center; align-self: flex-start;
+}
+dialog form .wn-close:hover { background: var(--hover); color: var(--ink); }
+.wn-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+.wn-banner {
+  display: flex; align-items: center; gap: 12px; margin: 0 18px 4px; padding: 11px 12px;
+  border-radius: 8px; background: var(--panel); border: 1px solid var(--line);
+}
+.wn-banner[data-phase="ready"], .wn-banner[data-phase="available"], .wn-banner[data-phase="installing"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.wn-banner[data-phase="error"] { background: color-mix(in srgb, #d14 7%, var(--bg)); border-color: color-mix(in srgb, #d14 22%, transparent); }
+.wn-banner-ic { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.wn-banner[data-phase="current"] .wn-banner-ic { background: #2EA043; }
+.wn-banner[data-phase="ready"] .wn-banner-ic, .wn-banner[data-phase="available"] .wn-banner-ic { background: var(--accent); }
+.wn-banner[data-phase="error"] .wn-banner-ic { background: #d14; }
+.wn-banner[data-phase="checking"] .wn-banner-ic, .wn-banner[data-phase="downloading"] .wn-banner-ic,
+.wn-banner[data-phase="installing"] .wn-banner-ic {
+  width: 10px; height: 10px; background: none; border: 1.6px solid var(--accent); border-right-color: transparent;
+  animation: update-spin .8s linear infinite;
+}
+.wn-banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; line-height: 1.4; }
+.wn-banner-text strong { font-weight: 600; font-size: 13px; }
+.wn-banner-text span { color: var(--muted); overflow-wrap: anywhere; }
+.wn-banner-text span:empty { display: none; }
+dialog form .wn-banner .primary {
+  flex: none; background: var(--accent); color: var(--on-accent); border-color: transparent;
+  font-weight: 600; padding: 7px 13px; border-radius: 7px; font-size: 12.5px;
+}
+dialog form .wn-banner .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
+dialog form .wn-banner .primary:disabled { opacity: .6; cursor: progress; }
+
+.wn-notes {
+  flex: 1; min-height: 0; overflow: auto; padding: 10px 20px 16px; user-select: text;
+  font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; outline: none;
+}
+.wn-notes h5 { margin: 14px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.wn-notes h5:first-child { margin-top: 6px; }
+.wn-notes p { margin: 6px 0; }
+.wn-notes ul { margin: 4px 0 8px; padding-left: 18px; }
+.wn-notes li { margin: 3px 0; }
+.wn-notes li::marker { color: var(--muted); }
+.wn-notes code { font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); }
+.wn-notes a { color: var(--accent); text-decoration: none; }
+.wn-notes a:hover { text-decoration: underline; }
+
+.wn-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 11px 18px 12px 20px; border-top: 1px solid var(--line); background: var(--panel);
+  color: var(--muted); font-size: 12px;
+}
+.wn-links { display: flex; gap: 4px; margin-left: auto; }
+dialog form .wn-link {
+  border: 0; background: none; padding: 4px 7px; border-radius: 5px; color: var(--ink);
+  font: inherit; font-weight: 500; text-decoration: none; cursor: pointer;
+}
+dialog form .wn-link:hover:not(:disabled) { background: var(--hover); }
+dialog form .wn-link:disabled { opacity: .5; cursor: progress; }

@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,6 @@ use sha2::{Digest, Sha256};
 use tauri::ipc::CapabilityBuilder;
 use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
 const REPO: &str = "jabreeflor/jdraw";
 const APP_NAME: &str = "jdraw.app";
@@ -22,10 +22,44 @@ const MANIFEST: &str = "latest.json";
 const RELEASE_LIMIT: u64 = 4 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
 const MENU_ID: &str = "check-updates";
-const RESTART_LABEL: &str = "Restart & Update";
+const STAGE_PREFIX: &str = ".jdraw-replace-";
 
+/// Downloads run in the background. A verified copy of the new app waits next to
+/// the installed one, so "Restart to update" (or quitting) is a single atomic swap.
 #[derive(Default)]
-pub struct InstallInProgress(AtomicBool);
+pub struct Updater {
+    busy: AtomicBool,
+    staged: Mutex<Option<Staged>>,
+}
+
+struct Staged {
+    version: String,
+    installed: PathBuf,
+    swap: tempfile::TempDir,
+}
+
+impl Staged {
+    fn replacement(&self) -> PathBuf {
+        self.swap.path().join(APP_NAME)
+    }
+}
+
+/// Holds the updater's busy flag for one download or install.
+struct Busy<'a>(&'a AtomicBool);
+
+impl<'a> Busy<'a> {
+    fn take(flag: &'a AtomicBool) -> Result<Self, String> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .map_err(|_| "An update is already downloading.".to_string())?;
+        Ok(Self(flag))
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Deserialize)]
 struct Release {
@@ -61,6 +95,8 @@ pub struct UpdateStatus {
     available: bool,
     changelog: String,
     release_url: String,
+    /// The update is downloaded, verified, and installs on restart or quit.
+    ready: bool,
 }
 
 struct CheckedRelease {
@@ -75,6 +111,7 @@ pub fn allow_canvas_commands(app: &AppHandle, port: u16) -> tauri::Result<()> {
             .webview("main")
             .remote(format!("http://localhost:{port}/*"))
             .permission("allow-check-update")
+            .permission("allow-download-update")
             .permission("allow-install-update"),
     )
 }
@@ -99,46 +136,54 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     if event.id() != MENU_ID {
         return;
     }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let result =
-            github_token().and_then(|token| check_latest(&app.package_info().version, &token));
-        match result {
-            Ok(release) if release.status.available => {
-                let notes: String = release.status.changelog.trim().chars().take(800).collect();
-                let version = &release.status.version;
-                let Some(window) = app.get_webview_window("main") else {
-                    return;
-                };
-                let response = app
-                    .dialog()
-                    .message(format!("jdraw v{version} is available. jdraw will restart after the update downloads.\n\n{notes}"))
-                    .title("Update available")
-                    .parent(&window)
-                    .buttons(MessageDialogButtons::OkCancelCustom(
-                        RESTART_LABEL.into(),
-                        "Later".into(),
-                    ))
-                    .blocking_show_with_result();
-                if matches!(response, MessageDialogResult::Custom(label) if label == RESTART_LABEL)
-                {
-                    if let Err(error) = install(&app, version) {
-                        show_message(&app, "Could not install update", &error);
-                    }
-                }
-            }
-            Ok(_) => show_message(
-                &app,
-                "jdraw is up to date",
-                &format!("You’re using jdraw v{}.", app.package_info().version),
-            ),
-            Err(error) => show_message(&app, "Could not check for updates", &error),
-        }
-    });
+    // The canvas owns the update UI: open its "What's new" sheet and check now.
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_focus();
+        let _ = window.eval("window.dispatchEvent(new Event('jdraw:check-updates'))");
+    }
 }
 
-fn show_message(app: &AppHandle, title: &str, message: &str) {
-    app.dialog().message(message).title(title).show(|_| {});
+/// Removes staged copies left behind by a crash or a download cut short by quitting.
+pub fn clean_stale_stages() {
+    let Some(parent) = current_app_bundle().ok().and_then(|b| b.parent().map(Path::to_path_buf))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(STAGE_PREFIX) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Called as the app exits: a staged update replaces the installed app, so the
+/// next launch is the new version.
+pub fn install_on_quit(app: &AppHandle) {
+    let state = app.state::<Updater>();
+    let Ok(_busy) = Busy::take(&state.busy) else {
+        return;
+    };
+    let Some(staged) = state.staged.lock().unwrap().take() else {
+        return;
+    };
+    if swap_bundles(&staged.installed, &staged.replacement()).is_ok() {
+        // The old app now sits in the stage folder. Remove it once this process is gone.
+        let _ = cleanup_after_exit(&staged.swap.keep());
+    }
+}
+
+fn staged_version(app: &AppHandle) -> Option<String> {
+    let state = app.state::<Updater>();
+    let staged = state.staged.lock().unwrap();
+    staged.as_ref().map(|s| s.version.clone())
+}
+
+fn mark_ready(app: &AppHandle, mut status: UpdateStatus) -> UpdateStatus {
+    status.ready = status.available && staged_version(app).as_deref() == Some(&status.version);
+    status
 }
 
 #[tauri::command]
@@ -146,27 +191,58 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateStatus, String> {
     let current = app.package_info().version.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let token = github_token()?;
-        Ok(check_latest(&current, &token)?.status)
+        Ok(mark_ready(&app, check_latest(&current, &token)?.status))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+/// Downloads and verifies an update in the background without interrupting work.
 #[tauri::command]
-pub async fn install_update(app: AppHandle, version: String) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || install(&app, &version))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn download_update(app: AppHandle, version: String) -> Result<UpdateStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Updater>();
+        let _busy = Busy::take(&state.busy)?;
+        let status = ensure_staged(&app, &version)?;
+        Ok(mark_ready(&app, status))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-fn install(app: &AppHandle, version: &str) -> Result<bool, String> {
-    let state = app.state::<InstallInProgress>();
-    let busy = &state.0;
-    busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-        .map_err(|_| "An update is already in progress.")?;
-    let result = download_and_install(app, version);
-    busy.store(false, Ordering::Release);
-    result
+/// Restarts into the update now, downloading it first if it isn't staged yet.
+#[tauri::command]
+pub async fn install_update(app: AppHandle, version: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Updater>();
+        let _busy = Busy::take(&state.busy)?;
+        ensure_staged(&app, &version)?;
+        let staged = state
+            .staged
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or("The downloaded update is missing. Check for updates again.")?;
+        apply_and_relaunch(&app, staged)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn ensure_staged(app: &AppHandle, expected: &str) -> Result<UpdateStatus, String> {
+    let token = github_token()?;
+    let release = check_latest(&app.package_info().version, &token)?;
+    if release.status.version != expected {
+        return Err("A newer release was published. Check for updates again.".into());
+    }
+    if staged_version(app).as_deref() == Some(expected) {
+        return Ok(release.status);
+    }
+    let (asset_id, sha) = release.archive.ok_or("jdraw is already up to date.")?;
+    let staged = stage(app, expected, asset_id, &sha, &token)?;
+    // Replacing an older staged version drops (and deletes) its folder.
+    *app.state::<Updater>().staged.lock().unwrap() = Some(staged);
+    Ok(release.status)
 }
 
 fn version(value: &str) -> Result<Version, String> {
@@ -194,6 +270,7 @@ fn check_latest(current: &Version, token: &str) -> Result<CheckedRelease, String
             "https://github.com/{REPO}/releases/tag/{}",
             release.tag_name
         ),
+        ready: false,
     };
     if !status.available {
         return Ok(CheckedRelease {
@@ -362,20 +439,20 @@ fn github_get(
     Ok(result.stdout)
 }
 
-fn download_and_install(app: &AppHandle, expected: &str) -> Result<bool, String> {
+fn stage(
+    app: &AppHandle,
+    expected: &str,
+    asset_id: u64,
+    expected_sha: &str,
+    token: &str,
+) -> Result<Staged, String> {
     let installed = current_app_bundle()?;
-    let token = github_token()?;
-    let release = check_latest(&app.package_info().version, &token)?;
-    if release.status.version != expected {
-        return Err("The latest release changed. Check for updates again.".into());
-    }
-    let (asset_id, expected_sha) = release.archive.ok_or("jdraw is already up to date.")?;
-    let stage = tempfile::Builder::new()
+    let download = tempfile::Builder::new()
         .prefix("jdraw-update-")
         .tempdir()
         .map_err(|e| format!("Could not prepare the update download: {e}"))?;
-    let archive = stage.path().join("update.tar.gz");
-    github_get(&asset_api(asset_id), &token, true, Some(&archive))?;
+    let archive = download.path().join("update.tar.gz");
+    github_get(&asset_api(asset_id), token, true, Some(&archive))?;
     if file_sha256(&archive).map_err(|e| format!("Could not verify the downloaded update: {e}"))?
         != expected_sha
     {
@@ -387,17 +464,18 @@ fn download_and_install(app: &AppHandle, expected: &str) -> Result<bool, String>
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")
-            .arg(stage.path()),
+            .arg(download.path()),
         "Could not unpack the update",
     )?;
-    let extracted = stage.path().join(APP_NAME);
+    let extracted = download.path().join(APP_NAME);
     let installed_id = app.config().identifier.as_str();
     verify_bundle(&extracted, installed_id, expected)?;
     let parent = installed
         .parent()
         .ok_or("Could not find the installation folder.")?;
+    // Stage on the same filesystem as the installed app so applying it is one rename.
     let swap = tempfile::Builder::new()
-        .prefix(".jdraw-replace-")
+        .prefix(STAGE_PREFIX)
         .tempdir_in(parent)
         .map_err(|e| format!("Cannot update jdraw in this folder: {e}"))?;
     let replacement = swap.path().join(APP_NAME);
@@ -408,20 +486,27 @@ fn download_and_install(app: &AppHandle, expected: &str) -> Result<bool, String>
         "Could not copy the updated app into the installation folder",
     )?;
     verify_bundle(&replacement, installed_id, expected)?;
+    Ok(Staged {
+        version: expected.to_string(),
+        installed,
+        swap,
+    })
+}
 
-    // Both bundles are on the same filesystem. A single atomic swap keeps the
-    // installed path present even if the process is interrupted.
-    swap_bundles(&installed, &replacement).map_err(|e| format!("Could not replace jdraw: {e}"))?;
-    if let Err(error) = relaunch(&installed, swap.path()) {
-        if let Err(rollback) = swap_bundles(&installed, &replacement) {
-            let path = swap.keep();
+fn apply_and_relaunch(app: &AppHandle, staged: Staged) -> Result<bool, String> {
+    let (installed, replacement) = (&staged.installed, staged.replacement());
+    // A single atomic swap keeps the installed path present even if the process is interrupted.
+    swap_bundles(installed, &replacement).map_err(|e| format!("Could not replace jdraw: {e}"))?;
+    if let Err(error) = relaunch(installed, staged.swap.path()) {
+        if let Err(rollback) = swap_bundles(installed, &replacement) {
+            let path = staged.swap.keep();
             return Err(format!("Could not restart jdraw ({error}) or roll back ({rollback}). The original app is in {}.", path.display()));
         }
         return Err(format!(
             "Could not restart jdraw. The original app was restored. {error}"
         ));
     }
-    let _ = swap.keep();
+    let _ = staged.swap.keep();
     crate::stop_server(app);
     app.exit(0);
     Ok(true)
@@ -523,6 +608,22 @@ fn relaunch(installed: &Path, swap: &Path) -> io::Result<()> {
             &std::process::id().to_string(),
         ])
         .arg(installed)
+        .arg(swap)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(())
+}
+
+fn cleanup_after_exit(swap: &Path) -> io::Result<()> {
+    Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; /bin/rm -rf -- "$2""#,
+            "jdraw-cleanup",
+            &std::process::id().to_string(),
+        ])
         .arg(swap)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
