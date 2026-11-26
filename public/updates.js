@@ -1,12 +1,11 @@
 const version = window.__JDRAW_DESKTOP_VERSION__;
 const invoke = window.__TAURI_INTERNALS__?.invoke;
 
-export const hasDesktopUpdates = Boolean(version && invoke);
-
 export function initDesktopUpdates({ beforeInstall, notify }) {
-  if (!hasDesktopUpdates) return;
+  if (!version || !invoke) return;
   const button = document.querySelector('#appUpdateButton');
   const changelog = document.querySelector('#appChangelogButton');
+  const dialog = document.querySelector('#appChangelogDialog');
   const current = document.querySelector('#appUpdateVersion');
   const status = document.querySelector('#appUpdateStatus');
   const changes = document.querySelector('#appUpdateChanges');
@@ -73,6 +72,7 @@ export function initDesktopUpdates({ beforeInstall, notify }) {
   }
 
   button.addEventListener('click', installUpdate);
+  changelog.addEventListener('click', () => dialog.showModal());
   check.addEventListener('click', checkForUpdate);
   current.textContent = 'Installed version v' + version;
   changelog.hidden = false;

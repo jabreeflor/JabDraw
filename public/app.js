@@ -1,7 +1,7 @@
 // jdraw client: an infinite, DOM-rendered canvas synced with the server.
 // Every local change is an op batch (add/update/delete) sent to /api/ops; the
 // server broadcasts everyone's ops (yours in other tabs, and agents') over SSE.
-import { hasDesktopUpdates, initDesktopUpdates } from './updates.js';
+import { initDesktopUpdates } from './updates.js';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('#lines'), overlay = $('#overlay');
@@ -644,8 +644,7 @@ const openBoard = (name) => { if (name !== BOARD) location.search = `?board=${en
 const SB_KEY = 'jdraw:sidebar';          // '0' = collapsed, else the open section
 const SB_LAST = 'jdraw:sidebar-last';    // section ⌘\ reopens
 const SECTIONS = ['boards', 'layers', 'sessions'];
-if (hasDesktopUpdates) SECTIONS.push('changelog');
-const SECTION_NAME = { boards: 'Boards', layers: 'Layers', sessions: 'Sessions', changelog: 'Changelog' };
+const SECTION_NAME = { boards: 'Boards', layers: 'Layers', sessions: 'Sessions' };
 const sidebarWide = () => innerWidth > 760;
 const sbOpen = () => document.body.classList.contains('sb-open');
 const sbSection = () => document.body.dataset.section || 'layers';
@@ -678,10 +677,7 @@ function setSidebar(open, section = sbSection(), animate = true) {
   if (section === 'boards') renderSidebarBoards();
   if (section === 'sessions') { if (S.thread && S.tasks?.has(S.thread)) renderThread(); else { renderFeed(); renderTasks(); } }
 }
-const toggleSidebar = () => {
-  const last = localStorage.getItem(SB_LAST);
-  setSidebar(!sbOpen(), SECTIONS.includes(last) ? last : sbSection());
-};
+const toggleSidebar = () => setSidebar(!sbOpen(), localStorage.getItem(SB_LAST) || sbSection());
 for (const b of document.querySelectorAll('.rail-btn[data-section]')) {
   b.onclick = () => { const s = b.dataset.section; setSidebar(!sectionOpen(s), s); };
 }

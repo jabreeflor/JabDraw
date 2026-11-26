@@ -44,7 +44,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-5 5 5-5 5 5"/></svg>
       <span>Update</span>
     </button>
-    <button id="appChangelogButton" class="rail-btn" type="button" data-section="changelog" aria-pressed="false" aria-controls="sidebar" data-tip="Changelog" aria-label="Changelog" hidden>
+    <button id="appChangelogButton" class="rail-btn" type="button" aria-haspopup="dialog" aria-controls="appChangelogDialog" data-tip="Changelog" aria-label="Changelog" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></svg>
     </button>
     <button id="helpBtn" class="rail-btn" data-tip="Connect an agent" aria-label="Connect an agent">
@@ -95,18 +95,6 @@
           <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
           <button class="primary" title="Send (Enter)">Send</button>
         </form>
-      </section>
-    </section>
-    <section class="sb-pane sb-changelog" data-pane="changelog" aria-label="Changelog" hidden>
-      <p id="appUpdateVersion" class="muted"></p>
-      <p id="appUpdateStatus" role="status"></p>
-      <div class="changelog-actions">
-        <button id="appUpdateCheck" type="button">Check for updates</button>
-        <a id="appUpdateRelease" href="https://github.com/jabreeflor/jdraw/releases" target="_blank" rel="noopener noreferrer">GitHub releases ↗</a>
-      </div>
-      <section id="appUpdateChanges" aria-labelledby="appUpdateChangesTitle" hidden>
-        <h3 id="appUpdateChangesTitle"></h3>
-        <div id="appUpdateNotes"></div>
       </section>
     </section>
   </aside>
@@ -171,6 +159,25 @@
     <h3>Shortcuts</h3>
     <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · P pen · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
     <form method="dialog"><button>Close</button></form>
+  </dialog>
+
+  <dialog id="appChangelogDialog" class="minidlg changelog-dialog" aria-labelledby="appChangelogTitle">
+    <form method="dialog">
+      <h3 id="appChangelogTitle">Changelog</h3>
+      <p id="appUpdateVersion" class="muted"></p>
+      <p id="appUpdateStatus" role="status"></p>
+      <section id="appUpdateChanges" aria-labelledby="appUpdateChangesTitle" hidden>
+        <h4 id="appUpdateChangesTitle"></h4>
+        <div id="appUpdateNotes"></div>
+      </section>
+      <div class="changelog-actions">
+        <a id="appUpdateRelease" href="https://github.com/jabreeflor/jdraw/releases" target="_blank" rel="noopener noreferrer">GitHub releases ↗</a>
+        <div class="row">
+          <button id="appUpdateCheck" type="button">Check for updates</button>
+          <button autofocus>Close</button>
+        </div>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="tagDialog" class="tagdlg">

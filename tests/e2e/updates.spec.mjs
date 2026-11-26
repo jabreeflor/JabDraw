@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { newBoard, open } from './helpers.mjs';
 
-test('desktop rail shows the changelog above Help and updates directly from one click', async ({ page }, info) => {
+test('desktop rail opens a changelog modal above Help and updates directly from one click', async ({ page }, info) => {
   await page.addInitScript(() => {
     window.__JDRAW_DESKTOP_VERSION__ = '0.2.1';
     window.updateCalls = [];
@@ -24,14 +24,14 @@ test('desktop rail shows the changelog above Help and updates directly from one 
   await expect(page.locator('#appChangelogButton + #helpBtn')).toBeVisible();
   const changelog = page.getByRole('button', { name: 'Changelog' });
   await changelog.click();
-  const panel = page.getByRole('region', { name: 'Changelog' });
-  await expect(panel.getByText('Installed version v0.2.1')).toBeVisible();
-  await expect(panel.getByRole('heading', { name: 'v0.2.2' })).toBeVisible();
-  await expect(panel.locator('#appUpdateNotes')).toContainText('Share boards with portable files');
-  await expect(panel.locator('#appUpdateNotes')).toContainText('<script>unsafe()</script>');
-  await expect(panel.locator('#appUpdateNotes script')).toHaveCount(0);
-  await changelog.click();
-  await expect(panel).toBeHidden();
+  const dialog = page.getByRole('dialog', { name: 'Changelog' });
+  await expect(dialog.getByText('Installed version v0.2.1')).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'v0.2.2' })).toBeVisible();
+  await expect(dialog.locator('#appUpdateNotes')).toContainText('Share boards with portable files');
+  await expect(dialog.locator('#appUpdateNotes')).toContainText('<script>unsafe()</script>');
+  await expect(dialog.locator('#appUpdateNotes script')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toBeHidden();
   await update.evaluate((button) => button.click());
   expect(await page.evaluate(() => window.updateCalls.length)).toBe(1);
   await update.click();
@@ -49,9 +49,9 @@ test('current desktop releases show changelogs without an install action', async
   });
   await open(page, newBoard(info));
   await page.getByRole('button', { name: 'Changelog' }).click();
-  const panel = page.getByRole('region', { name: 'Changelog' });
-  await expect(panel.getByText('You’re up to date.')).toBeVisible();
-  await expect(panel.getByText('Updated canvas tools.')).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'Changelog' });
+  await expect(dialog.getByText('You’re up to date.')).toBeVisible();
+  await expect(dialog.getByText('Updated canvas tools.')).toBeVisible();
   await expect(page.locator('#appUpdateButton')).toBeHidden();
 });
 
