@@ -35,6 +35,29 @@ Building needs Rust and the Tauri CLI (`cargo install tauri-cli --version "^2"`)
 
 When it opens, the app reuses a jdraw server already on port 4747, such as one an agent started. Otherwise it starts its own, which stops when you quit the app. It uses the same boards in `~/.jdraw`, and it runs the server with your login shell's `PATH` so it can find `claude`, `codex`, `pi` and `opencode`. Links open in your default browser.
 
+### Bundled CLI on macOS
+
+After dragging jdraw to Applications, agents can call its bundled CLI directly. It uses the app's Node runtime and the same boards. It starts a local jdraw server if one isn't already running, even when the desktop window is closed.
+
+```bash
+/Applications/jdraw.app/Contents/Resources/cli/jdraw boards
+/Applications/jdraw.app/Contents/Resources/cli/jdraw read --board my-board
+/Applications/jdraw.app/Contents/Resources/cli/jdraw add --board my-board --as codex '{"type":"note","text":"Added from the CLI"}'
+```
+
+To use `jdraw` by name, link it into a directory on your `PATH`. For example, if you use `~/.local/bin`:
+
+```bash
+mkdir -p ~/.local/bin
+ln -s /Applications/jdraw.app/Contents/Resources/cli/jdraw ~/.local/bin/jdraw
+```
+
+For MCP, register the same launcher with the `mcp` subcommand. For example:
+
+```bash
+codex mcp add jdraw -- /Applications/jdraw.app/Contents/Resources/cli/jdraw mcp --agent codex
+```
+
 ## Plug in your agents
 
 ```bash

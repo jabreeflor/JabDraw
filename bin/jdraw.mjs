@@ -24,6 +24,7 @@ Usage:
   jdraw workdir [<folder>]               Show or set the board's project folder
   jdraw boards                          List boards
   jdraw guide                           Element types and how to work on the canvas
+  jdraw mcp [--agent <name>]              Run a stdio MCP bridge for an external agent
   jdraw serve                           Run the server in the foreground
   jdraw open                            Open the canvas in the browser
 
@@ -60,6 +61,7 @@ const out = (v) => console.log(typeof v === 'string' ? v : JSON.stringify(v, nul
 try {
   if (!cmd || cmd === 'help') { out(HELP); process.exit(0); }
   if (cmd === 'serve') { await import('../server.mjs'); }
+  else if (cmd === 'mcp') { await import('./jdraw-mcp.mjs'); }
   else {
     await ensureServer();
     const board = opts.board ? { board: opts.board } : {};

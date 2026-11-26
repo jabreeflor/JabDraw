@@ -1,0 +1,13 @@
+#!/bin/sh
+# Locate the runtime inside the installed app, including when invoked via a symlink.
+launcher=$0
+while [ -L "$launcher" ]; do
+  target=$(readlink "$launcher") || exit 1
+  case "$target" in
+    /*) launcher=$target ;;
+    *) launcher=$(dirname "$launcher")/$target ;;
+  esac
+done
+
+resources=$(CDPATH= cd "$(dirname "$launcher")/.." && pwd -P) || exit 1
+exec "$resources/../MacOS/node" "$resources/app/bin/jdraw.mjs" "$@"
