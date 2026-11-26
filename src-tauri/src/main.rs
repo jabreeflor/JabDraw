@@ -138,10 +138,17 @@ fn main() {
         .manage(Server(Mutex::new(None)))
         .setup(|app| {
             let port = port();
+            let board_download_origin = format!("blob:http://localhost:{port}/");
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("jdraw")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(640.0, 480.0)
+                .on_download(move |_webview, event| match event {
+                    tauri::webview::DownloadEvent::Requested { url, .. } => {
+                        url.as_str().starts_with(&board_download_origin)
+                    }
+                    _ => true,
+                })
                 // Links and "open in new tab" go to the default browser.
                 .on_new_window(|url, _features| {
                     open_external(url.as_str());

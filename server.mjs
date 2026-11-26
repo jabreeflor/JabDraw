@@ -11,6 +11,7 @@ import { Store, validBoard } from './lib/store.mjs';
 import { DATA_DIR } from './lib/paths.mjs';
 import { tools, runTool, GUIDE } from './lib/tools.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
+import { BOARD_FILE_LIMIT, exportBoard, importBoardFile } from './lib/board-transfer.mjs';
 import { Dispatcher, knownAgents, config as dispatchConfig } from './lib/dispatch.mjs';
 import { startArtifactServer, serveStatic } from './lib/artifacts.mjs';
 
@@ -159,7 +160,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && p.startsWith('/assets/')) {
       const f = normalize(join(ASSET_DIR, p.slice(8)));
       if (!f.startsWith(ASSET_DIR)) return send(res, 403, 'Forbidden');
-      return serveStatic(req, res, f);
+      return serveStatic(req, res, f, { 'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' });
     }
 
     if (p === '/api/state' && req.method === 'GET') {
@@ -168,6 +169,27 @@ const server = createServer(async (req, res) => {
     }
 
     if (p === '/api/boards' && req.method === 'GET') return send(res, 200, { boards: store.listBoards(), default: store.defaultBoard() });
+    if (p === '/api/boards/export' && req.method === 'GET') {
+      if (!store.hasBoard(board)) return send(res, 404, { error: 'Board not found' });
+      try {
+        const { body, omittedFolders } = exportBoard(store.board(board));
+        return send(res, 200, body, {
+          'content-type': 'application/json',
+          'cache-control': 'no-store',
+          'x-jdraw-omitted-folders': omittedFolders,
+        });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/import' && req.method === 'POST') {
+      if (Number(req.headers['content-length']) > BOARD_FILE_LIMIT) return send(res, 413, { error: 'Board files must be 128 MiB or smaller' });
+      try {
+        const bytes = await readBody(req, BOARD_FILE_LIMIT);
+        const { name, elements } = importBoardFile(JSON.parse(bytes.toString('utf8')));
+        const b = store.importBoard(name, elements);
+        broadcastAll({ type: 'boards', boards: store.listBoards() });
+        return send(res, 201, { board: b.name });
+      } catch (e) { return send(res, 400, { error: e instanceof SyntaxError ? 'Board file must contain valid JSON' : e.message }); }
+    }
     if (p === '/api/boards/rename' && req.method === 'POST') {
       const body = await readJson(req);
       const from = String(body.from || board), to = String(body.to || '').trim();

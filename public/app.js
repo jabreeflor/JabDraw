@@ -618,13 +618,18 @@ setInterval(renderAgents, 5000);
 function renderBoards(boards = []) {
   const sel = $('#boardPicker');
   const names = [...new Set([...boards, BOARD])].sort();
-  sel.innerHTML = names.map((b) => `<option ${b === BOARD ? 'selected' : ''}>${b}</option>`).join('') + '<option value="__new">+ New board…</option>';
+  sel.innerHTML = names.map((b) => `<option ${b === BOARD ? 'selected' : ''}>${b}</option>`).join('')
+    + '<option value="__new">+ New board…</option><option value="__import">Import board…</option><option value="__export">Export current board</option>';
   S.boards = names;
   renderSidebarBoards();
 }
 $('#boardPicker').onchange = (e) => {
   const v = e.target.value;
   if (v === '__new') { renderBoards(S.boards); setSidebar(true, 'boards'); return newBoardField(); }
+  if (v === '__import' || v === '__export') {
+    renderBoards(S.boards);
+    return v === '__import' ? $('#boardImportDialog').showModal() : exportBoardFlow(BOARD);
+  }
   openBoard(v);
 };
 const openBoard = (name) => { if (name !== BOARD) location.search = `?board=${encodeURIComponent(name)}`; };
@@ -2197,6 +2202,45 @@ async function duplicateBoardFlow(name) {
   toast(`Duplicated as "${r.board}"`, () => openBoard(r.board));
 }
 
+const boardFile = $('#boardFile');
+function chooseBoardFile() { boardFile.click(); }
+$('#boardChooseFile').onclick = () => {
+  $('#boardImportDialog').close();
+  chooseBoardFile();
+};
+boardFile.onchange = async () => {
+  const [file] = boardFile.files;
+  boardFile.value = '';
+  if (!file) return;
+  boardFile.disabled = true;
+  try {
+    const res = await fetch('/api/boards/import', { method: 'POST', body: file });
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || 'Could not import board');
+    openBoard(result.board);
+  } catch (err) { toast(`Import failed. ${err.message}`); }
+  finally { boardFile.disabled = false; }
+};
+
+async function exportBoardFlow(name) {
+  try {
+    if (name === BOARD) await sendChain;
+    const res = await fetch(`/api/boards/export?board=${encodeURIComponent(name)}`);
+    if (!res.ok) throw new Error((await res.json()).error || 'Could not export board');
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${name}.jdraw.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    toast(Number(res.headers.get('x-jdraw-omitted-folders'))
+      ? 'Folder-linked artifacts are represented by placeholders in the export.'
+      : `Downloading "${a.download}"`);
+  } catch (err) { toast(`Export failed. ${err.message}`); }
+}
+
 async function clearBoardFlow(name) {
   if (name === BOARD) {
     if (!S.elements.size) return toast('Board is already empty');
@@ -2286,6 +2330,8 @@ const CTX_ICON = {
   clear: '<path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12"/><path d="M10 11v6M14 11v6"/>',
   trash: '<path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12"/>',
   open: '<path d="M14 5h5v5M19 5l-9 9M10 7H6a2 2 0 00-2 2v9a2 2 0 002 2h9a2 2 0 002-2v-4"/>',
+  import: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
+  export: '<path d="M12 15V3m-4 4 4-4 4 4M4 16v4h16v-4"/>',
 };
 
 const ctxMenu = $('#ctxMenu'), ctxSubmenu = $('#ctxSubmenu');
@@ -2524,6 +2570,8 @@ function boardSubmenuItems(name) {
     { id: 'board-new', label: 'New board…', icon: CTX_ICON.plus, action: createNewBoardPrompt },
     { id: 'board-rename', label: 'Rename board…', icon: CTX_ICON.edit, action: () => renameBoardFlow(name) },
     { id: 'board-duplicate', label: 'Duplicate board', icon: CTX_ICON.dup, action: () => duplicateBoardFlow(name) },
+    { id: 'board-import', label: 'Import board…', icon: CTX_ICON.import, action: chooseBoardFile },
+    { id: 'board-export', label: 'Export board', icon: CTX_ICON.export, action: () => exportBoardFlow(name) },
     { id: 'board-md', label: 'Copy as Markdown', icon: CTX_ICON.md, disabled: isCurrent && !S.elements.size, action: () => copyBoardMarkdown(name) },
     { sep: true },
     { id: 'board-clear', label: 'Clear board', icon: CTX_ICON.clear, danger: true, disabled: isCurrent && !S.elements.size, action: () => clearBoardFlow(name) },
@@ -2617,7 +2665,10 @@ boardsPane?.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const li = e.target.closest('li[data-board]');
   if (!li) {
-    openCtxMenu(e.clientX, e.clientY, [{ id: 'board-new', label: 'New board…', icon: CTX_ICON.plus, action: createNewBoardPrompt }]);
+    openCtxMenu(e.clientX, e.clientY, [
+      { id: 'board-new', label: 'New board…', icon: CTX_ICON.plus, action: createNewBoardPrompt },
+      { id: 'board-import', label: 'Import board…', icon: CTX_ICON.import, action: chooseBoardFile },
+    ]);
     return;
   }
   const name = li.dataset.board;

@@ -169,6 +169,14 @@
 
   <dialog id="logDialog"><h3 id="logTitle"></h3><pre id="logBody"></pre><form method="dialog"><button>Close</button></form></dialog>
 
+  <input id="boardFile" type="file" accept=".json,application/json" aria-label="Import board file" hidden />
+  <dialog id="boardImportDialog" class="minidlg" aria-labelledby="boardImportTitle">
+    <form method="dialog">
+      <h3 id="boardImportTitle">Import board</h3>
+      <p class="muted">Choose a .jdraw.json file to open it as a new board.</p>
+      <div class="row"><button>Cancel</button><button id="boardChooseFile" type="button" class="primary" autofocus>Choose file…</button></div>
+    </form>
+  </dialog>
   <dialog id="boardPromptDialog" class="minidlg">
     <form id="boardPromptForm" method="dialog">
       <h3 id="boardPromptTitle">Rename board</h3>
