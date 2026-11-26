@@ -1,9 +1,12 @@
 const version = window.__JDRAW_DESKTOP_VERSION__;
 const invoke = window.__TAURI_INTERNALS__?.invoke;
 
-if (version && invoke) {
+export const hasDesktopUpdates = Boolean(version && invoke);
+
+export function initDesktopUpdates({ beforeInstall, notify }) {
+  if (!hasDesktopUpdates) return;
   const button = document.querySelector('#appUpdateButton');
-  const dialog = document.querySelector('#appUpdateDialog');
+  const changelog = document.querySelector('#appChangelogButton');
   const current = document.querySelector('#appUpdateVersion');
   const status = document.querySelector('#appUpdateStatus');
   const changes = document.querySelector('#appUpdateChanges');
@@ -11,24 +14,25 @@ if (version && invoke) {
   const notes = document.querySelector('#appUpdateNotes');
   const release = document.querySelector('#appUpdateRelease');
   const check = document.querySelector('#appUpdateCheck');
-  const install = document.querySelector('#appUpdateInstall');
   const releasePage = release.href;
   let latest;
-  let busy = false;
+  let operation = '';
   let message = '';
 
   function render() {
     const available = !!latest?.available;
-    button.toggleAttribute('data-available', available);
-    button.querySelector('span').textContent = available ? 'Update to v' + latest.version : 'v' + version;
+    const installing = operation === 'install';
+    const action = available ? `Update to v${latest.version} and restart` : 'Update and restart jdraw';
+    button.hidden = !available;
+    button.disabled = Boolean(operation);
+    button.setAttribute('aria-busy', String(installing));
+    button.setAttribute('aria-label', installing ? message : action);
+    button.dataset.tip = installing ? message : action;
     status.textContent = message;
-    check.disabled = busy;
-    install.disabled = busy;
-    install.hidden = !available;
-    install.textContent = available ? 'Download Update' : '';
+    check.disabled = Boolean(operation);
     release.href = latest?.releaseUrl || releasePage;
     changes.hidden = !latest;
-    changesTitle.textContent = latest ? 'Changelog for v' + latest.version : 'Changelog';
+    changesTitle.textContent = latest ? 'v' + latest.version : '';
     notes.textContent = latest?.changelog?.trim()
       .replace(/^#{1,6}[ \t]+/gm, '')
       .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
@@ -36,8 +40,8 @@ if (version && invoke) {
   }
 
   async function checkForUpdate() {
-    if (busy) return;
-    busy = true;
+    if (operation) return;
+    operation = 'check';
     message = 'Checking for updates…';
     render();
     try {
@@ -46,37 +50,38 @@ if (version && invoke) {
     } catch (error) {
       message = String(error);
     } finally {
-      busy = false;
+      operation = '';
       render();
     }
   }
 
-  async function downloadUpdate() {
-    if (busy || !latest?.available) return;
-    busy = true;
+  async function installUpdate(event) {
+    if (!event.isTrusted || operation || !latest?.available) return;
+    operation = 'install';
     message = 'Downloading and verifying the update…';
     render();
     try {
-      const installing = await invoke('install_update', { version: latest.version });
-      message = installing ? 'Restarting jdraw…' : 'Update postponed.';
+      await beforeInstall();
+      await invoke('install_update', { version: latest.version });
+      message = 'Restarting jdraw…';
     } catch (error) {
-      message = String(error);
-    } finally {
-      busy = false;
-      render();
+      operation = '';
+      message = `Update failed. ${error}`;
+      notify(message);
     }
+    render();
   }
 
-  button.addEventListener('click', () => dialog.showModal());
+  button.addEventListener('click', installUpdate);
   check.addEventListener('click', checkForUpdate);
-  install.addEventListener('click', downloadUpdate);
   current.textContent = 'Installed version v' + version;
-  button.hidden = false;
+  changelog.hidden = false;
   render();
   if (window.__JDRAW_AUTO_UPDATE_CHECKS__ !== false) {
     checkForUpdate();
     setInterval(checkForUpdate, 4 * 60 * 60 * 1000);
   } else {
-    status.textContent = 'Automatic update checks are off.';
+    message = 'Automatic update checks are off.';
+    render();
   }
 }

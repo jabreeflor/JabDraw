@@ -41,7 +41,7 @@ When it opens, the app reuses a jdraw server already on port 4747, such as one a
 
 ### Updating the desktop app
 
-Click the version badge beside the board picker to check the installed version and read the latest changelog. The badge highlights when an update is available. **Download Update** verifies the download, then **Restart & Update** applies it after you confirm. You can also check from the **jdraw** menu.
+An **Update** button appears on the left rail when a new version is available. Click it to download and verify the update. jdraw restarts into the new version automatically. Click **Changelog** directly above Help to read the latest release notes, see your installed version, or check manually. You can also check from the **jdraw** menu.
 
 Sign in with `gh auth login` using a GitHub account with access to the private repository. The updater also accepts `JDRAW_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` from the desktop app's environment. Set `JDRAW_DISABLE_UPDATER=1` to keep checks manual. If you started the server from the CLI, restart that server after updating to load the new canvas code.
 

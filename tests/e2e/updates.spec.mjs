@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { newBoard, open } from './helpers.mjs';
 
-test('desktop update badge shows release notes and downloads only when clicked', async ({ page }, info) => {
+test('desktop rail shows the changelog above Help and updates directly from one click', async ({ page }, info) => {
   await page.addInitScript(() => {
     window.__JDRAW_DESKTOP_VERSION__ = '0.2.1';
     window.updateCalls = [];
@@ -15,21 +15,29 @@ test('desktop update badge shows release notes and downloads only when clicked',
           releaseUrl: 'https://github.com/jabreeflor/jdraw/releases/tag/v0.2.2',
         };
       }
-      return false;
+      return true;
     } };
   });
   await open(page, newBoard(info));
-  await page.getByRole('button', { name: 'Update to v0.2.2' }).click();
-  const dialog = page.getByRole('dialog', { name: 'App updates' });
-  await expect(dialog.getByText('Installed version v0.2.1')).toBeVisible();
-  await expect(dialog.getByText('Changelog for v0.2.2')).toBeVisible();
-  await expect(dialog.locator('#appUpdateNotes')).toContainText('Share boards with portable files');
-  await expect(dialog.locator('#appUpdateNotes')).toContainText('<script>unsafe()</script>');
-  await expect(dialog.locator('#appUpdateNotes script')).toHaveCount(0);
+  const update = page.locator('#rail').getByRole('button', { name: 'Update to v0.2.2 and restart' });
+  await expect(update).toBeVisible();
+  await expect(page.locator('#appChangelogButton + #helpBtn')).toBeVisible();
+  const changelog = page.getByRole('button', { name: 'Changelog' });
+  await changelog.click();
+  const panel = page.getByRole('region', { name: 'Changelog' });
+  await expect(panel.getByText('Installed version v0.2.1')).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'v0.2.2' })).toBeVisible();
+  await expect(panel.locator('#appUpdateNotes')).toContainText('Share boards with portable files');
+  await expect(panel.locator('#appUpdateNotes')).toContainText('<script>unsafe()</script>');
+  await expect(panel.locator('#appUpdateNotes script')).toHaveCount(0);
+  await changelog.click();
+  await expect(panel).toBeHidden();
+  await update.evaluate((button) => button.click());
   expect(await page.evaluate(() => window.updateCalls.length)).toBe(1);
-  await dialog.getByRole('button', { name: 'Download Update' }).click();
-  await expect(dialog.getByText('Update postponed.')).toBeVisible();
-  expect(await page.evaluate(() => window.updateCalls[1])).toEqual(['install_update', { version: '0.2.2' }]);
+  await update.click();
+  await expect(page.getByRole('button', { name: 'Restarting jdraw…' })).toBeDisabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => window.updateCalls.slice(1))).toEqual([['install_update', { version: '0.2.2' }]]);
 });
 
 test('current desktop releases show changelogs without an install action', async ({ page }, info) => {
@@ -40,14 +48,15 @@ test('current desktop releases show changelogs without an install action', async
     }) };
   });
   await open(page, newBoard(info));
-  await page.getByRole('button', { name: 'v0.2.1' }).click();
-  const dialog = page.getByRole('dialog', { name: 'App updates' });
-  await expect(dialog.getByText('You’re up to date.')).toBeVisible();
-  await expect(dialog.getByText('Updated canvas tools.')).toBeVisible();
-  await expect(dialog.locator('#appUpdateInstall')).toBeHidden();
+  await page.getByRole('button', { name: 'Changelog' }).click();
+  const panel = page.getByRole('region', { name: 'Changelog' });
+  await expect(panel.getByText('You’re up to date.')).toBeVisible();
+  await expect(panel.getByText('Updated canvas tools.')).toBeVisible();
+  await expect(page.locator('#appUpdateButton')).toBeHidden();
 });
 
 test('browser canvases omit the desktop update control', async ({ page }, info) => {
   await open(page, newBoard(info));
   await expect(page.locator('#appUpdateButton')).toBeHidden();
+  await expect(page.locator('#appChangelogButton')).toBeHidden();
 });
