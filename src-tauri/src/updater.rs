@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use tauri::ipc::CapabilityBuilder;
 use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
 const REPO: &str = "jabreeflor/jdraw";
 const APP_NAME: &str = "jdraw.app";
@@ -22,6 +22,7 @@ const MANIFEST: &str = "latest.json";
 const RELEASE_LIMIT: u64 = 4 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
 const MENU_ID: &str = "check-updates";
+const RESTART_LABEL: &str = "Restart & Update";
 
 #[derive(Default)]
 pub struct InstallInProgress(AtomicBool);
@@ -377,18 +378,24 @@ fn prepare_install(app: &AppHandle, expected: &str) -> Result<bool, String> {
     }
 
     // No files in the running installation change until the user confirms.
-    let confirmed = app
+    // Use a window-attached sheet. A parentless dialog on macOS can fall back
+    // to a system alert whose default response is unsuitable for installation.
+    let window = app
+        .get_webview_window("main")
+        .ok_or("Open the jdraw window to confirm the update.")?;
+    let response = app
         .dialog()
         .message(format!(
             "jdraw v{expected} is downloaded and verified. Restart jdraw and install it now?"
         ))
         .title("jdraw update ready")
+        .parent(&window)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Restart & Update".into(),
+            RESTART_LABEL.into(),
             "Later".into(),
         ))
-        .blocking_show();
-    if !confirmed {
+        .blocking_show_with_result();
+    if !matches!(response, MessageDialogResult::Custom(label) if label == RESTART_LABEL) {
         return Ok(false);
     }
 
