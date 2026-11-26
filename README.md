@@ -62,6 +62,12 @@ For MCP, register the same launcher with the `mcp` subcommand. For example:
 codex mcp add jdraw -- /Applications/jdraw.app/Contents/Resources/cli/jdraw mcp --agent codex
 ```
 
+### Publishing desktop updates
+
+From a clean checkout of `main` on Apple silicon, run `npm run release -- patch` to bump the version, build the app and DMG, and publish a GitHub release using your authenticated `gh` session. Use `--dry-run` to preview those actions. The release includes generated notes, an app archive, and its SHA-256 manifest. Subsequent releases published to this repository provide the version and changelog shown by the updater.
+
+To build on GitHub Actions, run `npm run release -- patch --ci` to push the version commit and tag, then run the **Release** workflow with that tag.
+
 ## Plug in your agents
 
 ```bash
