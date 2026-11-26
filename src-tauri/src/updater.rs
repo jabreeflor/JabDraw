@@ -107,16 +107,21 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
             Ok(release) if release.status.available => {
                 let notes: String = release.status.changelog.trim().chars().take(800).collect();
                 let version = &release.status.version;
-                let download = app
+                let Some(window) = app.get_webview_window("main") else {
+                    return;
+                };
+                let response = app
                     .dialog()
-                    .message(format!("jdraw v{version} is available.\n\n{notes}"))
+                    .message(format!("jdraw v{version} is available. jdraw will restart after the update downloads.\n\n{notes}"))
                     .title("Update available")
+                    .parent(&window)
                     .buttons(MessageDialogButtons::OkCancelCustom(
-                        "Download Update".into(),
+                        RESTART_LABEL.into(),
                         "Later".into(),
                     ))
-                    .blocking_show();
-                if download {
+                    .blocking_show_with_result();
+                if matches!(response, MessageDialogResult::Custom(label) if label == RESTART_LABEL)
+                {
                     if let Err(error) = install(&app, version) {
                         show_message(&app, "Could not install update", &error);
                     }
@@ -159,7 +164,7 @@ fn install(app: &AppHandle, version: &str) -> Result<bool, String> {
     let busy = &state.0;
     busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
         .map_err(|_| "An update is already in progress.")?;
-    let result = prepare_install(app, version);
+    let result = download_and_install(app, version);
     busy.store(false, Ordering::Release);
     result
 }
@@ -357,7 +362,7 @@ fn github_get(
     Ok(result.stdout)
 }
 
-fn prepare_install(app: &AppHandle, expected: &str) -> Result<bool, String> {
+fn download_and_install(app: &AppHandle, expected: &str) -> Result<bool, String> {
     let installed = current_app_bundle()?;
     let token = github_token()?;
     let release = check_latest(&app.package_info().version, &token)?;
@@ -375,28 +380,6 @@ fn prepare_install(app: &AppHandle, expected: &str) -> Result<bool, String> {
         != expected_sha
     {
         return Err("The downloaded update failed its SHA-256 check.".into());
-    }
-
-    // No files in the running installation change until the user confirms.
-    // Use a window-attached sheet. A parentless dialog on macOS can fall back
-    // to a system alert whose default response is unsuitable for installation.
-    let window = app
-        .get_webview_window("main")
-        .ok_or("Open the jdraw window to confirm the update.")?;
-    let response = app
-        .dialog()
-        .message(format!(
-            "jdraw v{expected} is downloaded and verified. Restart jdraw and install it now?"
-        ))
-        .title("jdraw update ready")
-        .parent(&window)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            RESTART_LABEL.into(),
-            "Later".into(),
-        ))
-        .blocking_show_with_result();
-    if !matches!(response, MessageDialogResult::Custom(label) if label == RESTART_LABEL) {
-        return Ok(false);
     }
 
     run(
