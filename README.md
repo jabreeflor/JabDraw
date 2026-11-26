@@ -39,6 +39,12 @@ Building needs Rust and the Tauri CLI (`cargo install tauri-cli --version "^2"`)
 
 When it opens, the app reuses a jdraw server already on port 4747, such as one an agent started. Otherwise it starts its own, which stops when you quit the app. It uses the same boards in `~/.jdraw`, and it runs the server with your login shell's `PATH` so it can find `claude`, `codex`, `pi` and `opencode`. Links open in your default browser.
 
+### Updating the desktop app
+
+Click the version badge beside the board picker to check the installed version and read the latest changelog. The badge highlights when an update is available. **Download Update** verifies the download, then **Restart & Update** applies it after you confirm. You can also check from the **jdraw** menu.
+
+Sign in with `gh auth login` using a GitHub account with access to the private repository. The updater also accepts `JDRAW_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` from the desktop app's environment. Set `JDRAW_DISABLE_UPDATER=1` to keep checks manual. If you started the server from the CLI, restart that server after updating to load the new canvas code.
+
 ### Bundled CLI on macOS
 
 After dragging jdraw to Applications, agents can call its bundled CLI directly. It uses the app's Node runtime and the same boards. It starts a local jdraw server if one isn't already running, even when the desktop window is closed.
