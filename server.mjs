@@ -12,8 +12,8 @@ import { DATA_DIR } from './lib/paths.mjs';
 import { tools, runTool, GUIDE } from './lib/tools.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
 import { BOARD_FILE_LIMIT, exportBoard, importBoardFile } from './lib/board-transfer.mjs';
-import { Dispatcher, knownAgents, titleModels, config as dispatchConfig } from './lib/dispatch.mjs';
-import { agentAccessMap, saveSettings } from './lib/settings.mjs';
+import { Dispatcher, knownAgents, titleModels, availableModels, harnessDefaultModels, warmLiveModels, config as dispatchConfig } from './lib/dispatch.mjs';
+import { agentAccessMap, agentModelMap, saveSettings } from './lib/settings.mjs';
 import { startArtifactServer, serveStatic } from './lib/artifacts.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -139,6 +139,19 @@ async function handleMcp(req, res, url) {
   send(res, 200, Array.isArray(body) ? out : out[0], headers);
 }
 
+function settingsSnapshot() {
+  const launchers = knownAgents();
+  const defaultAccess = dispatchConfig().access;
+  return {
+    launchers,
+    defaultAccess,
+    titleModels: titleModels(),
+    agentAccess: agentAccessMap(launchers, defaultAccess),
+    agentModels: agentModelMap(launchers, harnessDefaultModels()),
+    availableModels: availableModels(),
+  };
+}
+
 // ---- routes ---------------------------------------------------------------------
 const server = createServer(async (req, res) => {
   try {
@@ -166,24 +179,21 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/state' && req.method === 'GET') {
       const b = store.board(board);
-      const launchers = knownAgents();
-      const defaultAccess = dispatchConfig().access;
-      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers, titleModels: titleModels(), defaultAccess, agentAccess: agentAccessMap(launchers, defaultAccess), artifactPort: ARTIFACT_PORT, meta: b.meta });
+      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), ...settingsSnapshot(), artifactPort: ARTIFACT_PORT, meta: b.meta });
     }
     if (p === '/api/settings' && req.method === 'GET') {
-      const launchers = knownAgents();
-      const defaultAccess = dispatchConfig().access;
-      return send(res, 200, { launchers, defaultAccess, titleModels: titleModels(), agentAccess: agentAccessMap(launchers, defaultAccess) });
+      return send(res, 200, settingsSnapshot());
     }
     if (p === '/api/settings' && req.method === 'POST') {
       const body = await readJson(req);
       try {
-        saveSettings({ agentAccess: body.agentAccess || {} });
-        const launchers = knownAgents();
-        const defaultAccess = dispatchConfig().access;
-        const agentAccess = agentAccessMap(launchers, defaultAccess);
-        broadcastAll({ type: 'settings', agentAccess });
-        return send(res, 200, { ok: true, agentAccess });
+        saveSettings({
+          ...(body.agentAccess !== undefined ? { agentAccess: body.agentAccess } : {}),
+          ...(body.agentModels !== undefined ? { agentModels: body.agentModels } : {}),
+        });
+        const snap = settingsSnapshot();
+        broadcastAll({ type: 'settings', agentAccess: snap.agentAccess, agentModels: snap.agentModels, availableModels: snap.availableModels });
+        return send(res, 200, { ok: true, agentAccess: snap.agentAccess, agentModels: snap.agentModels, availableModels: snap.availableModels });
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
 
@@ -285,9 +295,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (p === '/api/tasks' && req.method === 'GET') {
-      const launchers = knownAgents();
-      const defaultAccess = dispatchConfig().access;
-      return send(res, 200, { tasks: store.taskList(board), launchers, titleModels: titleModels(), defaultAccess, agentAccess: agentAccessMap(launchers, defaultAccess) });
+      return send(res, 200, { tasks: store.taskList(board), ...settingsSnapshot() });
     }
     if (p === '/api/tasks' && req.method === 'POST') {
       const body = await readJson(req);
@@ -299,6 +307,7 @@ const server = createServer(async (req, res) => {
           by: 'you',
           dispatch: body.dispatch !== false,
           access: body.access,
+          ...('model' in body ? { model: body.model } : {}),
           mode: body.mode,
           anchor: body.anchor,
         }));
@@ -309,7 +318,7 @@ const server = createServer(async (req, res) => {
       const body = await readJson(req);
       try {
         if (dispatcher.isRunning(m[1])) return send(res, 400, { error: 'Stop this active session before routing it to another agent' });
-        return send(res, 200, store.routeTask(board, m[1], { agent: body.agent, access: body.access, dispatch: body.dispatch !== false, prompt: body.prompt }));
+        return send(res, 200, store.routeTask(board, m[1], { agent: body.agent, access: body.access, ...('model' in body ? { model: body.model } : {}), dispatch: body.dispatch !== false, prompt: body.prompt }));
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/resolve$/)) && req.method === 'POST') {
@@ -386,4 +395,7 @@ server.listen(PORT, HOST, () => {
   console.log(`MCP endpoint →  http://localhost:${PORT}/mcp   (add ?agent=<name> to label an agent)`);
   console.log(`REST tools   →  http://localhost:${PORT}/api/tools`);
   console.log(`Artifacts    →  http://localhost:${ARTIFACT_PORT}/a/<board>/<id>/  (own origin, fully interactive)`);
+  warmLiveModels(dispatchConfig().harnesses, () => {
+    broadcastAll({ type: 'settings', availableModels: availableModels() });
+  });
 });

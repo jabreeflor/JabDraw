@@ -551,3 +551,108 @@ test.describe('redesigned chat window', () => {
     expect(userMsg.text).toContain(n2.id);
   });
 });
+
+test.describe('model selection', () => {
+  test('settings configures default model and tagging allows selecting a different model on the fly', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Auth flow' }], 'you');
+    await open(page, board);
+    try {
+      // 1. Configure default model for claude (sonnet) and codex (gpt-6.2-sol) in Agent Settings.
+      await page.locator('#settingsBtn').click();
+      await expect(page.locator('#settingsDialog')).toBeVisible();
+      const claudeRow = page.locator('#settingsList [data-settings-agent="claude"]');
+      const claudeModelSel = claudeRow.locator('select[data-default-model]');
+      await claudeModelSel.selectOption('sonnet');
+      await expect(claudeRow.locator('[data-row-saved="claude"]')).toHaveClass(/show/);
+      const codexRow = page.locator('#settingsList [data-settings-agent="codex"]');
+      await codexRow.locator('select[data-default-model]').selectOption('gpt-6.2-sol');
+      await expect(codexRow.locator('[data-row-saved="codex"]')).toHaveClass(/show/);
+      await page.locator('#settingsDialog button', { hasText: 'Done' }).click();
+      await expect(page.locator('#settingsDialog')).toBeHidden();
+
+      // 2. Tagging claude pre-selects its configured default model (sonnet) and runs with it.
+      await page.locator(`[data-id="${target.id}"]`).click();
+      await page.keyboard.press('Shift+Digit2');
+      await expect(page.locator('#tagDialog')).toBeVisible();
+      await expect(page.locator('#tagModelRow')).toBeHidden();
+      await page.locator('.tagagent', { hasText: 'claude' }).click();
+      await expect(page.locator('#tagModelRow')).toBeVisible();
+      await expect(page.locator('#tagModel')).toHaveValue('sonnet');
+      await page.locator('#tagPrompt').fill('ECHO_MODEL default run');
+      await page.locator('#tagSend').click();
+
+      await expect(agentSaid(page).last()).toContainText('model:sonnet');
+      await expect(page.locator('#chatModelBadge')).toHaveText('Sonnet');
+      const sessionsAfterDefault = await session(request, board);
+      expect(sessionsAfterDefault[0].model).toBe('sonnet');
+
+      // 3. Tagging claude again, override the model on the fly to opus!
+      await page.locator('#threadBack').click();
+      await page.locator(`[data-id="${target.id}"]`).click();
+      await page.keyboard.press('Shift+Digit2');
+      await page.locator('.tagagent', { hasText: 'claude' }).click();
+      await expect(page.locator('#tagModel')).toHaveValue('sonnet');
+      await page.locator('#tagModel').selectOption('opus');
+      await page.locator('#tagPrompt').fill('ECHO_MODEL override run');
+      await page.locator('#tagSend').click();
+
+      await expect(agentSaid(page).last()).toContainText('model:opus');
+      await expect(page.locator('#chatModelBadge')).toHaveText('Opus');
+
+      // 4. Routing a saved canvas comment lets you override codex's default model on the fly.
+      await page.locator('#threadBack').click();
+      await page.keyboard.press('c');
+      await page.mouse.click(560, 340);
+      await page.locator('#tagPrompt').fill('ECHO_MODEL routed comment');
+      await page.keyboard.press('Enter');
+
+      const pin = page.locator('#commentsLayer .comment-pin').last();
+      await expect(pin).toBeVisible();
+      await pin.click();
+      const pop = page.locator('#commentPopover');
+      await pop.locator('[data-pick-agent="codex"]').click();
+      const cpopModel = pop.locator('[data-cpop-model]');
+      await expect(cpopModel).toHaveValue('gpt-6.2-sol');
+      await cpopModel.selectOption('gpt-6-luna');
+      await pop.locator('[data-route-go]').click();
+
+      await expect.poll(async () => {
+        const list = await session(request, board);
+        const codexTask = list.find((t) => t.agent === 'codex');
+        return codexTask?.status === 'done' ? codexTask : null;
+      }, { timeout: 15_000 }).not.toBeNull();
+      const codexTask = (await session(request, board)).find((t) => t.agent === 'codex');
+      expect(codexTask.model).toBe('gpt-6-luna');
+      expect(codexTask.messages.some((m) => m.text.includes('model:gpt-6-luna'))).toBe(true);
+    } finally {
+      await request.post('/api/settings', { data: { agentModels: { claude: '', codex: '' } } });
+    }
+  });
+
+  test('inline @mention in a sticky note lets you switch models on the fly without blurring', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('n');
+    await page.mouse.click(500, 300);
+    await page.keyboard.type('@agy ECHO_MODEL inline mention');
+
+    const modelChip = page.locator('#mentionModelChip');
+    await expect(modelChip).toBeVisible();
+    await modelChip.click();
+    const modelMenu = page.locator('#mentionModelMenu');
+    await expect(modelMenu).toBeVisible();
+    await modelMenu.locator('[data-mention-model="claude-opus-5-5-high"]').click();
+    await expect(modelChip).toContainText('Claude Opus 5.5 (High)');
+
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(async () => {
+      const list = await session(request, board);
+      return list[0]?.status === 'done' ? list[0] : null;
+    }, { timeout: 15_000 }).not.toBeNull();
+    const [s] = await session(request, board);
+    expect(s.agent).toBe('agy');
+    expect(s.model).toBe('claude-opus-5-5-high');
+    expect(s.messages.some((m) => m.text.includes('model:claude-opus-5-5-high'))).toBe(true);
+  });
+});

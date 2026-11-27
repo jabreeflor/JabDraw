@@ -136,6 +136,7 @@
         <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
         <div class="chat-comp-foot">
           <button id="chatAttachSel" type="button" class="chat-comp-pill" title="Attach selected canvas elements to your message">+ Selection</button>
+          <span id="chatModelBadge" class="chat-comp-meta chat-model-meta" hidden></span>
           <span id="chatAccessBadge" class="chat-comp-meta" hidden></span>
           <span class="grow"></span>
           <button class="chat-send" title="Send (Enter)">Send ↵</button>
@@ -227,6 +228,10 @@
         <span id="tagToken" class="cb-token" hidden></span>
         <textarea id="tagPrompt" rows="1" placeholder="Add a comment… @ to ask an agent"></textarea>
       </div>
+      <div id="tagModelRow" class="cb-model-row" hidden>
+        <span class="cb-model-lbl">Model</span>
+        <select id="tagModel" class="cb-model-select" aria-label="Model"></select>
+      </div>
       <div class="cb-bar">
         <div id="tagAgents" class="cb-agents" role="group" aria-label="Route to agent"></div>
         <div class="cb-actions">
@@ -249,7 +254,7 @@
     <div class="settings-head">
       <div>
         <h3 id="settingsTitle">Agent settings</h3>
-        <p class="muted">Configure tool permissions per agent harness. Sessions are auto-named by each harness's small model.</p>
+        <p class="muted">Configure the default model and tool permissions per agent harness. You can override the model on the fly whenever you tag an agent.</p>
       </div>
     </div>
     <div id="settingsList" class="settings-list"></div>
@@ -294,6 +299,8 @@
 
   <div id="mentionMenu" class="mention-menu" role="listbox" aria-label="Tag an agent" hidden></div>
   <button id="mentionChip" class="mention-chip" type="button" hidden></button>
+  <button id="mentionModelChip" class="mention-chip mention-model-chip" type="button" hidden></button>
+  <div id="mentionModelMenu" class="mention-menu mention-model-menu" role="listbox" aria-label="Select model" hidden></div>
   <button id="mentionCommentChip" class="mention-chip mention-comment-chip" type="button" hidden></button>
   <div id="commentPopover" class="comment-pop" role="dialog" aria-label="Canvas comment" hidden></div>
   <div id="toast" class="toast" hidden></div>

@@ -41,6 +41,29 @@ function modelBadgeHtml(t) {
   if (t.titleState === 'named' && t.titleModel) return `<span class="model-pill" title="Session named by ${esc(t.titleModel)}">✦ ${esc(t.titleModel)}</span>`;
   return '';
 }
+function modelLabel(agent, id) {
+  if (!id) return 'Harness default';
+  const hit = (S.availableModels?.[agent] || []).find((m) => m.id === id);
+  return hit?.label || id;
+}
+function modelOptionsHtml(agent, selected = '', { showDefaultTag = true } = {}) {
+  const def = S.agentModels?.[agent] || '';
+  const models = S.availableModels?.[agent] || [];
+  const opts = [`<option value="">Harness default${showDefaultTag && !def ? ' (default)' : ''}</option>`];
+  for (const m of models) {
+    const suffix = showDefaultTag && def === m.id ? ' (default)' : '';
+    opts.push(`<option value="${esc(m.id)}">${esc(m.label || m.id)}${suffix}</option>`);
+  }
+  if (selected && !models.some((m) => m.id === selected)) {
+    opts.push(`<option value="${esc(selected)}">${esc(selected)}</option>`);
+  }
+  return opts.join('');
+}
+function sessionModelBadgeHtml(t) {
+  if (!t?.model) return '';
+  const lbl = modelLabel(t.agent, t.model);
+  return `<span class="model-pill session-model-pill" title="Model: ${esc(t.model)}">${esc(lbl)}</span>`;
+}
 function agentColor(name) {
   if (AGENT_COLORS[name]) return AGENT_COLORS[name];
   let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360;
@@ -66,6 +89,8 @@ const S = {
   launchers: ['claude', 'codex', 'pi', 'opencode', 'agy'],
   titleModels: {},
   agentAccess: {},
+  agentModels: {},
+  availableModels: {},
   defaultAccess: 'full',
   clipboard: null,
   commentPop: null, // { id, agent }
@@ -579,6 +604,8 @@ async function loadState() {
   if (r.launchers) S.launchers = r.launchers;
   if (r.titleModels) S.titleModels = r.titleModels;
   if (r.agentAccess) S.agentAccess = r.agentAccess;
+  if (r.agentModels) S.agentModels = r.agentModels;
+  if (r.availableModels) S.availableModels = r.availableModels;
   if (r.defaultAccess) S.defaultAccess = r.defaultAccess;
   renderAgents();
   renderTasks();
@@ -608,7 +635,14 @@ function connect() {
       const els = ev.ids.map((id) => S.elements.get(id)).filter(Boolean);
       if (els.length) { fitTo(boundsOf(els), 1.25); setTimeout(() => flash(ev.ids, ev.author), 400); toast(`${ev.author} wants you to look at this`); }
     } else if (ev.type === 'agents') { S.agents = ev.agents; renderAgents(); }
-    else if (ev.type === 'settings') { if (ev.agentAccess) { S.agentAccess = ev.agentAccess; if ($('#settingsDialog')?.open) renderSettingsDialog(); } }
+    else if (ev.type === 'settings') {
+      if (ev.agentAccess) S.agentAccess = ev.agentAccess;
+      if (ev.agentModels) S.agentModels = ev.agentModels;
+      if (ev.availableModels) S.availableModels = ev.availableModels;
+      if ($('#settingsDialog')?.open) renderSettingsDialog();
+      if (tagOpen) syncTagModelUi();
+      if (S.commentPop) renderCommentPopover();
+    }
     else if (ev.type === 'boards') { renderBoards(ev.boards); }
     else if (ev.type === 'board-renamed' && ev.from === BOARD && ev.to) { location.search = `?board=${encodeURIComponent(ev.to)}`; }
     else if (ev.type === 'board-deleted' && ev.board === BOARD) { location.search = `?board=${encodeURIComponent(ev.next || 'main')}`; }
@@ -711,7 +745,7 @@ function renderAgentsPop(snap = agentSnapshot()) {
     <div class="ap-head">
       <span class="ap-title">Agents</span>
       <span class="ap-pill${totalWorking ? ' live' : ''}${totalWaiting ? ' waiting' : ''}">${totalWorking} working</span>
-      <button type="button" class="ap-link" data-ap="settings">Permissions</button>
+      <button type="button" class="ap-link" data-ap="settings">Settings</button>
       <button type="button" class="ap-link" data-ap="sessions">All sessions</button>
     </div>
     <div class="ap-body">
@@ -1334,6 +1368,7 @@ function startEdit(id, isNew = false) {
     if (finished) return;
     finished = true;
     const picked = new Set(M.picked);
+    const pickedModels = { ...M.models };
     const asComment = !!M.leaveAsComment;
     endMentionEdit();
     target.removeEventListener('blur', onBlur);
@@ -1352,7 +1387,7 @@ function startEdit(id, isNew = false) {
         S.elements.delete(id);
         if (cur.text || cur.type !== 'text') addElements([cur]);
       } else commitDiffs(snap);
-      tagFromMentions(cur, before, picked, asComment);
+      tagFromMentions(cur, before, picked, asComment, pickedModels);
     } else if (isNew) S.elements.delete(id);
     renderAll();
   };
@@ -1364,6 +1399,7 @@ function startEdit(id, isNew = false) {
   const onClick = () => { M.dismissed = false; updateMentionUi(); };
   const onKey = (e) => {
     e.stopPropagation();
+    if (M.modelMenuOpen && e.key === 'Escape') { e.preventDefault(); closeMentionModelMenu(); return; }
     if (M.open) {
       if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'n')) { e.preventDefault(); moveMention(1); return; }
       if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'p')) { e.preventDefault(); moveMention(-1); return; }
@@ -1890,20 +1926,28 @@ function setTextWithMentions(node, text, wrapFlex = false) {
 }
 
 // Inline @agent autocomplete & tag-ready chip while editing canvas elements.
-const M = { open: false, items: [], idx: 0, match: null, target: null, node: null, before: '', picked: new Set(), dismissed: false, leaveAsComment: false, mx: -1, my: -1 };
-const mentionMenu = $('#mentionMenu'), mentionChip = $('#mentionChip'), mentionCommentChip = $('#mentionCommentChip');
+const M = { open: false, items: [], idx: 0, match: null, target: null, node: null, before: '', picked: new Set(), models: {}, modelAgent: null, modelMenuOpen: false, dismissed: false, leaveAsComment: false, mx: -1, my: -1 };
+const mentionMenu = $('#mentionMenu'), mentionChip = $('#mentionChip'), mentionModelChip = $('#mentionModelChip'), mentionModelMenu = $('#mentionModelMenu'), mentionCommentChip = $('#mentionCommentChip');
 addEventListener('pointerdown', (e) => { M.mx = e.clientX; M.my = e.clientY; }, true);
 
+function closeMentionModelMenu() {
+  M.modelMenuOpen = false;
+  if (mentionModelMenu) mentionModelMenu.hidden = true;
+}
 function beginMentionEdit(target, node, before) {
-  M.target = target; M.node = node; M.before = before; M.picked = new Set(); M.dismissed = false; M.leaveAsComment = false;
+  M.target = target; M.node = node; M.before = before; M.picked = new Set(); M.models = {}; M.modelAgent = null; M.dismissed = false; M.leaveAsComment = false;
   closeMentionMenu();
+  closeMentionModelMenu();
   mentionChip.hidden = true;
+  if (mentionModelChip) mentionModelChip.hidden = true;
   mentionCommentChip.hidden = true;
 }
 function endMentionEdit() {
-  M.target = null; M.node = null; M.before = ''; M.picked.clear(); M.dismissed = false; M.leaveAsComment = false;
+  M.target = null; M.node = null; M.before = ''; M.picked.clear(); M.models = {}; M.modelAgent = null; M.dismissed = false; M.leaveAsComment = false;
   closeMentionMenu();
+  closeMentionModelMenu();
   mentionChip.hidden = true;
+  if (mentionModelChip) mentionModelChip.hidden = true;
   mentionCommentChip.hidden = true;
 }
 function closeMentionMenu() {
@@ -1956,13 +2000,53 @@ function moveMention(delta) {
   M.idx = (M.idx + delta + M.items.length) % M.items.length;
   renderMentionSelection();
 }
+function renderMentionModelMenu() {
+  if (!M.modelMenuOpen || !M.modelAgent || !mentionModelMenu) return;
+  const agent = M.modelAgent;
+  const def = S.agentModels?.[agent] || '';
+  const selected = agent in M.models ? M.models[agent] : def;
+  const items = [{ id: '', label: `Harness default${!def ? ' (default)' : ''}` }];
+  for (const m of S.availableModels?.[agent] || []) {
+    items.push({ id: m.id, label: `${m.label || m.id}${def === m.id ? ' (default)' : ''}` });
+  }
+  mentionModelMenu.innerHTML = items.map((m) => {
+    const on = m.id === selected;
+    return `<button type="button" class="mention-item${on ? ' on' : ''}" role="option" aria-selected="${on}" data-mention-model="${esc(m.id)}"><span class="m-name">${esc(m.label)}</span>${on ? '<span class="m-check">✓</span>' : ''}</button>`;
+  }).join('');
+  mentionModelMenu.hidden = false;
+  positionMentionUi();
+}
 function updateMentionChip() {
-  if (!M.target || M.open) { mentionChip.hidden = true; mentionCommentChip.hidden = true; return; }
+  if (!M.target || M.open) {
+    mentionChip.hidden = true;
+    if (mentionModelChip) mentionModelChip.hidden = true;
+    closeMentionModelMenu();
+    mentionCommentChip.hidden = true;
+    return;
+  }
   const agents = pendingMentions(M.target.innerText.replace(/\n$/, ''), M.before, M.picked);
-  if (!agents.length) { mentionChip.hidden = true; mentionCommentChip.hidden = true; return; }
+  if (!agents.length) {
+    mentionChip.hidden = true;
+    if (mentionModelChip) mentionModelChip.hidden = true;
+    closeMentionModelMenu();
+    mentionCommentChip.hidden = true;
+    return;
+  }
   mentionChip.innerHTML = `${agents.map((a) => avatar(a)).join('')}<span>Start ${esc(agents.join(', '))}</span><kbd>${IS_MAC ? '⌘↵' : 'Ctrl↵'}</kbd>`;
   mentionChip.title = `Finish editing to start ${agents.join(', ')} right away`;
   mentionChip.hidden = false;
+  const single = agents.length === 1 && S.launchers.includes(agents[0]) ? agents[0] : null;
+  if (single && mentionModelChip) {
+    M.modelAgent = single;
+    const curModel = single in M.models ? M.models[single] : (S.agentModels?.[single] || '');
+    mentionModelChip.innerHTML = `<span class="m-model-lbl">${esc(modelLabel(single, curModel))}</span><span class="m-chev">▾</span>`;
+    mentionModelChip.title = `Choose model for @${single} (on the fly)`;
+    mentionModelChip.hidden = false;
+  } else {
+    M.modelAgent = null;
+    if (mentionModelChip) mentionModelChip.hidden = true;
+    closeMentionModelMenu();
+  }
   mentionCommentChip.innerHTML = `${commentAvatar()}<span>Leave comment</span>`;
   mentionCommentChip.title = 'Save as a canvas comment you can route to an agent later';
   mentionCommentChip.hidden = false;
@@ -1977,6 +2061,8 @@ function updateMentionUi() {
   M.open = true; M.match = match; M.items = items;
   M.idx = sameQuery && M.idx < items.length ? M.idx : 0;
   mentionChip.hidden = true;
+  if (mentionModelChip) mentionModelChip.hidden = true;
+  closeMentionModelMenu();
   mentionCommentChip.hidden = true;
   renderMentionMenu();
 }
@@ -2000,15 +2086,31 @@ function positionMentionUi() {
   if (!mentionChip.hidden && M.node) {
     const rect = (M.target?.classList.contains('label') ? M.target : M.node).getBoundingClientRect();
     const cw = mentionChip.offsetWidth || 140, ch = mentionChip.offsetHeight || 28;
+    const mw = (!mentionModelChip || mentionModelChip.hidden) ? 0 : (mentionModelChip.offsetWidth || 110) + 6;
     const ccw = mentionCommentChip.hidden ? 0 : (mentionCommentChip.offsetWidth || 126) + 6;
-    const left = Math.max(8, Math.min(rect.left, innerWidth - cw - ccw - 8));
+    const left = Math.max(8, Math.min(rect.left, innerWidth - cw - mw - ccw - 8));
     let top = rect.bottom + 8;
     if (top + ch > innerHeight - 8) top = Math.max(8, rect.top - ch - 8);
     mentionChip.style.left = `${Math.round(left)}px`;
     mentionChip.style.top = `${Math.round(top)}px`;
+    let x = left + cw + 6;
+    if (mentionModelChip && !mentionModelChip.hidden) {
+      mentionModelChip.style.left = `${Math.round(x)}px`;
+      mentionModelChip.style.top = `${Math.round(top)}px`;
+      x += (mentionModelChip.offsetWidth || 110) + 6;
+    }
     if (!mentionCommentChip.hidden) {
-      mentionCommentChip.style.left = `${Math.round(left + cw + 6)}px`;
+      mentionCommentChip.style.left = `${Math.round(x)}px`;
       mentionCommentChip.style.top = `${Math.round(top)}px`;
+    }
+    if (M.modelMenuOpen && mentionModelMenu && !mentionModelMenu.hidden && mentionModelChip) {
+      const mRect = mentionModelChip.getBoundingClientRect();
+      const mmw = mentionModelMenu.offsetWidth || 210, mmh = mentionModelMenu.offsetHeight || 180;
+      const mLeft = Math.max(8, Math.min(mRect.left, innerWidth - mmw - 8));
+      let mTop = mRect.bottom + 6;
+      if (mTop + mmh > innerHeight - 8) mTop = Math.max(8, mRect.top - mmh - 6);
+      mentionModelMenu.style.left = `${Math.round(mLeft)}px`;
+      mentionModelMenu.style.top = `${Math.round(mTop)}px`;
     }
   }
 }
@@ -2046,16 +2148,32 @@ mentionMenu.addEventListener('click', (e) => {
 });
 mentionChip.addEventListener('mousedown', (e) => e.preventDefault());
 mentionChip.addEventListener('click', () => { M.leaveAsComment = false; if (M.target) M.target.blur(); });
+mentionModelChip?.addEventListener('mousedown', (e) => e.preventDefault());
+mentionModelChip?.addEventListener('click', () => {
+  if (!M.modelAgent) return;
+  M.modelMenuOpen = !M.modelMenuOpen;
+  if (M.modelMenuOpen) renderMentionModelMenu();
+  else closeMentionModelMenu();
+});
+mentionModelMenu?.addEventListener('mousedown', (e) => e.preventDefault());
+mentionModelMenu?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mention-model]');
+  if (!b || !M.modelAgent) return;
+  M.models[M.modelAgent] = b.dataset.mentionModel;
+  closeMentionModelMenu();
+  updateMentionChip();
+});
 mentionCommentChip.addEventListener('mousedown', (e) => e.preventDefault());
 mentionCommentChip.addEventListener('click', () => { M.leaveAsComment = true; if (M.target) M.target.blur(); });
 
 // Writing "@codex make this darker" in a note or text element tags codex right away,
 // or leaves it as a routable canvas comment when "Leave comment" was clicked.
-function tagFromMentions(el, before, picked, asComment = false) {
+function tagFromMentions(el, before, picked, asComment = false, pickedModels = {}) {
   if (!el?.text || !S.elements.has(el.id)) return;
   for (const agent of pendingMentions(el.text, before, picked)) {
-    if (asComment) createTask(agent, el.text, [el.id], false, false, undefined, { mode: 'comment' });
-    else createTask(agent, el.text, [el.id], true);
+    const modelOpts = agent in pickedModels ? { model: pickedModels[agent] } : {};
+    if (asComment) createTask(agent, el.text, [el.id], false, false, undefined, { mode: 'comment', ...modelOpts });
+    else createTask(agent, el.text, [el.id], true, false, undefined, modelOpts);
   }
 }
 
@@ -2071,6 +2189,7 @@ async function createTask(agent, prompt, targets, dispatch, open = false, access
       targets,
       dispatch: isComment ? false : dispatch,
       ...(access ? { access } : {}),
+      ...('model' in opts ? { model: opts.model } : {}),
       ...(isComment ? { mode: 'comment' } : {}),
       ...(opts.anchor ? { anchor: opts.anchor } : {}),
     }),
@@ -2091,11 +2210,11 @@ async function createTask(agent, prompt, targets, dispatch, open = false, access
   }
   return r;
 }
-async function routeTask(id, agent, access, prompt) {
+async function routeTask(id, agent, access, prompt, model) {
   const r = await fetch(`/api/tasks/${id}/route?board=${BOARD}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ agent, ...(access ? { access } : {}), ...(prompt ? { prompt } : {}) }),
+    body: JSON.stringify({ agent, ...(access ? { access } : {}), ...(model !== undefined ? { model } : {}), ...(prompt ? { prompt } : {}) }),
   }).then((x) => x.json()).catch((e) => ({ error: e.message }));
   if (r.error) return toast(r.error);
   S.tasks.set(r.id, r);
@@ -2170,7 +2289,7 @@ function taskWorldPoint(t) {
   return null;
 }
 
-let tagAgent = null, tagTargets = [], tagAnchor = null, tagOpen = false;
+let tagAgent = null, tagModel = '', tagModelAgent = null, tagTargets = [], tagAnchor = null, tagOpen = false;
 const tagComposer = $('#tagDialog');
 let composerPinNode = null;
 
@@ -2221,9 +2340,34 @@ function positionTagComposer() {
 function closeTagComposer() {
   if (!tagOpen) return;
   tagOpen = false;
+  tagModel = '';
+  tagModelAgent = null;
   tagComposer.hidden = true;
   if (composerPinNode) { composerPinNode.remove(); composerPinNode = null; }
   syncComposerTargetOutline();
+}
+function effectiveTagAgent() {
+  if (tagAgent) return tagAgent;
+  const prompt = $('#tagPrompt')?.value || '';
+  return [...mentions(prompt)].find((a) => S.launchers.includes(a)) || null;
+}
+function syncTagModelUi() {
+  const row = $('#tagModelRow');
+  const sel = $('#tagModel');
+  if (!row || !sel) return;
+  const agent = effectiveTagAgent();
+  const continuing = !!$('#tagSession')?.value;
+  if (!agent || continuing) {
+    row.hidden = true;
+    return;
+  }
+  if (tagModelAgent !== agent) {
+    tagModelAgent = agent;
+    tagModel = S.agentModels?.[agent] || '';
+  }
+  sel.innerHTML = modelOptionsHtml(agent, tagModel, { showDefaultTag: true });
+  sel.value = tagModel;
+  row.hidden = false;
 }
 function syncTagComposerUi() {
   const token = $('#tagToken');
@@ -2235,6 +2379,7 @@ function syncTagComposerUi() {
     token.innerHTML = '';
   }
   for (const b of $('#tagAgents').children) b.classList.toggle('on', b.dataset.agent === tagAgent);
+  syncTagModelUi();
   const hasText = !!$('#tagPrompt').value.trim();
   const continuing = !!$('#tagSession').value;
   const commentBtn = $('#tagComment');
@@ -2273,6 +2418,8 @@ function openTag(ids, agent = null, opts = {}) {
   tagTargets = ids.filter((id) => S.elements.has(id));
   tagAnchor = opts.anchor || (!tagTargets.length ? viewCenter() : null);
   tagAgent = agent || null;
+  tagModelAgent = tagAgent;
+  tagModel = tagAgent ? (S.agentModels?.[tagAgent] || '') : '';
   tagOpen = true;
   const box = $('#tagAgents');
   box.innerHTML = '';
@@ -2319,6 +2466,7 @@ function submitTagComposer(forceComment = false) {
     const found = [...mentions(prompt)].find((a) => S.launchers.includes(a));
     if (found) agent = found;
   }
+  const chosenModel = agent ? (tagModelAgent === agent ? tagModel : (S.agentModels?.[agent] || '')) : undefined;
   closeTagComposer();
   if (!agent) {
     createTask(null, prompt, targets, false, false, undefined, { mode: 'comment', anchor, openPopover: false });
@@ -2329,9 +2477,10 @@ function submitTagComposer(forceComment = false) {
     sendMessage(existing, prompt + extra);
     openThread(existing);
   } else {
-    createTask(agent, prompt, targets, true, true, undefined, { anchor });
+    createTask(agent, prompt, targets, true, true, undefined, { anchor, model: chosenModel });
   }
 }
+$('#tagModel')?.addEventListener('change', (e) => { tagModel = e.target.value; });
 $('#tagToken').addEventListener('click', (e) => {
   if (e.target.closest('button')) { tagAgent = null; fillSessions(); $('#tagPrompt').focus(); }
 });
@@ -2361,14 +2510,22 @@ addEventListener('pointerdown', (e) => {
   closeTagComposer();
 }, true);
 
-// ---- Agent permissions settings modal (from dashboard rail & agents popover) ----
+// ---- Agent permissions & default model settings modal (from dashboard rail & agents popover) ----
 const SHIELD_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"/></svg>';
 const rowSavedTimers = new Map();
+function flashRowSaved(agent) {
+  const badge = $(`[data-row-saved="${CSS.escape(agent)}"]`);
+  if (!badge) return;
+  badge.classList.add('show');
+  clearTimeout(rowSavedTimers.get(agent));
+  rowSavedTimers.set(agent, setTimeout(() => badge.classList.remove('show'), 1600));
+}
 function renderSettingsDialog() {
   const list = $('#settingsList');
   if (!list) return;
   list.innerHTML = S.launchers.map((name) => {
     const access = S.agentAccess[name] || S.defaultAccess || 'full';
+    const defModel = S.agentModels?.[name] || '';
     const sm = S.titleModels[name];
     const desc = access === 'canvas' ? 'Canvas tools & read-only files' : 'Shell, web, files & canvas';
     return `<div class="settings-row" data-settings-agent="${esc(name)}">
@@ -2381,6 +2538,10 @@ function renderSettingsDialog() {
       </div>
       <div class="settings-right">
         <span class="row-saved" data-row-saved="${esc(name)}">Saved</span>
+        <label class="settings-model-wrap">
+          <span class="settings-model-lbl">Default</span>
+          <select class="settings-model" data-default-model aria-label="${esc(name)} default model">${modelOptionsHtml(name, defModel, { showDefaultTag: false })}</select>
+        </label>
         <div class="perm-seg" role="group" aria-label="${esc(name)} permissions">
           <button type="button" data-access="full" class="${access === 'full' ? 'on' : ''}" aria-pressed="${access === 'full'}">${SHIELD_SVG}<span>Full access</span></button>
           <button type="button" data-access="canvas" class="${access === 'canvas' ? 'on' : ''}" aria-pressed="${access === 'canvas'}">Canvas only</button>
@@ -2388,12 +2549,18 @@ function renderSettingsDialog() {
       </div>
     </div>`;
   }).join('');
+  for (const name of S.launchers) {
+    const sel = list.querySelector(`[data-settings-agent="${CSS.escape(name)}"] [data-default-model]`);
+    if (sel) sel.value = S.agentModels?.[name] || '';
+  }
 }
 async function openSettings() {
   closeTagComposer();
   closeCommentPopover();
   const r = await fetch('/api/settings').then((x) => x.json()).catch(() => null);
   if (r?.agentAccess) S.agentAccess = r.agentAccess;
+  if (r?.agentModels) S.agentModels = r.agentModels;
+  if (r?.availableModels) S.availableModels = r.availableModels;
   if (r?.titleModels) S.titleModels = r.titleModels;
   if (r?.launchers) S.launchers = r.launchers;
   renderSettingsDialog();
@@ -2416,13 +2583,28 @@ $('#settingsList').addEventListener('click', async (e) => {
   }).then((x) => x.json()).catch((err) => ({ error: err.message }));
   if (r.error) return toast(r.error);
   if (r.agentAccess) S.agentAccess = r.agentAccess;
+  if (r.agentModels) S.agentModels = r.agentModels;
   renderSettingsDialog();
-  const badge = $(`[data-row-saved="${CSS.escape(agent)}"]`);
-  if (badge) {
-    badge.classList.add('show');
-    clearTimeout(rowSavedTimers.get(agent));
-    rowSavedTimers.set(agent, setTimeout(() => badge.classList.remove('show'), 1600));
-  }
+  flashRowSaved(agent);
+});
+$('#settingsList').addEventListener('change', async (e) => {
+  const sel = e.target.closest('select[data-default-model]');
+  if (!sel) return;
+  const row = sel.closest('[data-settings-agent]');
+  const agent = row?.dataset.settingsAgent;
+  if (!agent) return;
+  const model = sel.value;
+  S.agentModels[agent] = model;
+  const r = await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ agentModels: { [agent]: model } }),
+  }).then((x) => x.json()).catch((err) => ({ error: err.message }));
+  if (r.error) return toast(r.error);
+  if (r.agentModels) S.agentModels = r.agentModels;
+  if (r.availableModels) S.availableModels = r.availableModels;
+  renderSettingsDialog();
+  flashRowSaved(agent);
 });
 
 // Unread = agent messages you haven't seen in the thread view.
@@ -2557,7 +2739,9 @@ function openCommentPopover(id) {
   const t = S.tasks.get(id);
   if (!t) return;
   closeTagComposer();
-  S.commentPop = { id, agent: t.status === 'comment' ? (t.agent || null) : null, more: false };
+  const initAgent = t.status === 'comment' ? (t.agent || null) : null;
+  const initModel = initAgent ? (typeof t.model === 'string' ? t.model : (S.agentModels?.[initAgent] || '')) : '';
+  S.commentPop = { id, agent: initAgent, model: initModel, more: false };
   renderCommentPopover();
   renderCommentPins();
   commentPopover.querySelector('.cpop-reply-input')?.focus();
@@ -2618,10 +2802,11 @@ function renderCommentPopover() {
   let eventHtml = '';
   if (t.status !== 'comment' && t.agent) {
     const verb = t.status === 'done' ? 'finished' : (STATUS[t.status] || t.status);
+    const modelPart = t.model ? ` · ${esc(modelLabel(t.agent, t.model))}` : '';
     const named = t.titleState === 'named' && t.titleModel ? ` · named by ${esc(t.titleModel)}` : t.titleState === 'naming' ? ' · naming…' : '';
     eventHtml = `<div class="cpop-event s-${t.status}">
       <span class="ev-dot"></span>
-      <span>${esc(sessionName(t))} ${esc(verb)}${named}</span>
+      <span>${esc(sessionName(t))} ${esc(verb)}${modelPart}${named}</span>
       <button type="button" class="ev-link" data-cpop="thread">Open session →</button>
     </div>`;
   }
@@ -2632,6 +2817,9 @@ function renderCommentPopover() {
   }).join('') : '';
   const tokenHtml = pickedAgent
     ? `<span class="cb-token">${avatar(pickedAgent)}<span>@${esc(pickedAgent)}</span><button type="button" data-clear-pick aria-label="Remove agent">×</button></span>`
+    : '';
+  const modelRowHtml = pickedAgent && canRoute
+    ? `<div class="cb-model-row"><span class="cb-model-lbl">Model</span><select class="cb-model-select" data-cpop-model aria-label="Model">${modelOptionsHtml(pickedAgent, S.commentPop.model ?? '', { showDefaultTag: true })}</select></div>`
     : '';
   const submitBtn = pickedAgent
     ? `<button type="submit" class="cb-submit cb-submit-agent" data-route-go title="Send this comment to ${esc(pickedAgent)} (↵)" aria-label="Send to ${esc(pickedAgent)}"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>`
@@ -2657,11 +2845,14 @@ function renderCommentPopover() {
         ${tokenHtml}
         <textarea class="cpop-reply-input" rows="1" placeholder="${pickedAgent ? `Optional note for @${esc(pickedAgent)}…` : 'Reply… or pick an agent'}">${esc(prevText)}</textarea>
       </div>
+      ${modelRowHtml}
       <div class="cb-bar">
         <div class="cb-agents">${agentsHtml}</div>
         <div class="cb-actions">${submitBtn}</div>
       </div>
     </form>`;
+  const cpopModelSel = commentPopover.querySelector('[data-cpop-model]');
+  if (cpopModelSel) cpopModelSel.value = S.commentPop.model ?? '';
   commentPopover.hidden = false;
   const list = commentPopover.querySelector('.cpop-msgs');
   if (list) list.scrollTop = list.scrollHeight;
@@ -2676,14 +2867,16 @@ function submitCommentPopover() {
   const ta = commentPopover.querySelector('.cpop-reply-input');
   const text = ta?.value.trim() || '';
   let agent = S.commentPop.agent;
+  let chosenModel = S.commentPop.model;
   if (!agent && text && !ACTIVE.includes(t.status)) {
     const found = [...mentions(text)].find((a) => S.launchers.includes(a));
-    if (found) agent = found;
+    if (found) { agent = found; chosenModel = S.agentModels?.[found] || ''; }
   }
   if (agent && !ACTIVE.includes(t.status)) {
     S.commentPop.agent = null;
+    S.commentPop.model = '';
     if (ta) ta.value = '';
-    routeTask(t.id, agent, undefined, text || undefined);
+    routeTask(t.id, agent, undefined, text || undefined, chosenModel);
     return;
   }
   if (!text) return;
@@ -2696,7 +2889,9 @@ commentPopover.addEventListener('click', (e) => {
   const pick = e.target.closest('[data-pick-agent]');
   if (pick) {
     const name = pick.dataset.pickAgent;
-    S.commentPop.agent = S.commentPop.agent === name ? null : name;
+    const next = S.commentPop.agent === name ? null : name;
+    S.commentPop.agent = next;
+    S.commentPop.model = next ? (S.agentModels?.[next] || '') : '';
     S.commentPop.more = false;
     renderCommentPopover();
     commentPopover.querySelector('.cpop-reply-input')?.focus();
@@ -2704,6 +2899,7 @@ commentPopover.addEventListener('click', (e) => {
   }
   if (e.target.closest('[data-clear-pick]')) {
     S.commentPop.agent = null;
+    S.commentPop.model = '';
     renderCommentPopover();
     commentPopover.querySelector('.cpop-reply-input')?.focus();
     return;
@@ -2714,6 +2910,11 @@ commentPopover.addEventListener('click', (e) => {
   else if (act === 'more') { S.commentPop.more = !S.commentPop.more; renderCommentPopover(); }
   else if (act === 'thread') { const id = t.id; closeCommentPopover(); openThread(id); }
   else if (act === 'delete') { fetch(`/api/tasks/${t.id}?board=${BOARD}`, { method: 'DELETE' }); closeCommentPopover(); }
+});
+commentPopover.addEventListener('change', (e) => {
+  if (e.target.matches('[data-cpop-model]') && S.commentPop) {
+    S.commentPop.model = e.target.value;
+  }
 });
 commentPopover.addEventListener('input', (e) => {
   if (e.target.matches('.cpop-reply-input')) { autoGrow(e.target); syncPopoverReplyUi(); positionCommentPopover(); }
@@ -2765,7 +2966,7 @@ function renderTasks() {
     const u = unread(t);
     li.innerHTML = `${t.agent ? avatar(t.agent) : commentAvatar()}<div class="tbody"><div class="thead"><b>${esc(sessionName(t))}</b><span class="status">${STATUS[t.status] || t.status}</span>
       ${u ? `<span class="unread">${u}</span>` : ''}<time>${new Date(t.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
-      <div class="ttitle"><span class="ttitle-txt">${esc(t.title)}</span>${modelBadgeHtml(t)}</div>
+      <div class="ttitle"><span class="ttitle-txt">${esc(t.title)}</span>${sessionModelBadgeHtml(t)}${modelBadgeHtml(t)}</div>
       <div class="tlast">${last && last.from !== t.messages[0].from || t.messages.length > 1 ? `<span>${last.from === 'you' ? 'You' : esc(last.from)}:</span> ${esc(last.text.replace(/\s+/g, ' ').slice(0, 140))}` : ''}</div></div>`;
     li.onclick = () => openThread(t.id);
     list.append(li);
@@ -2781,6 +2982,7 @@ const CHAT_LAYOUTS = new Set(['floating', 'docked', 'compact']);
 
 S.thread = null;
 let threadRouteAgent = null;
+let threadRouteModel = '';
 let chatLayout = CHAT_LAYOUTS.has(localStorage.getItem(CHAT_LAYOUT_KEY)) ? localStorage.getItem(CHAT_LAYOUT_KEY) : 'floating';
 let chatExpandedLayout = chatLayout === 'docked' ? 'docked' : 'floating';
 let chatTabsOn = localStorage.getItem(CHAT_TABS_KEY) === '1';
@@ -2853,6 +3055,7 @@ function openThread(id, focusInput = true) {
   S.thread = id;
   const t = S.tasks.get(id);
   threadRouteAgent = t.agent || S.launchers[0];
+  threadRouteModel = typeof t.model === 'string' ? t.model : (S.agentModels?.[threadRouteAgent] || '');
   if (!chatOpenTabs.includes(id)) chatOpenTabs.push(id);
   if (chatLayout === 'compact') {
     chatLayout = chatExpandedLayout;
@@ -2971,7 +3174,9 @@ function renderThread(scroll) {
   const routeBox = $('#threadRoute');
   if (t.status === 'comment') {
     threadRouteAgent = threadRouteAgent || t.agent || S.launchers[0];
-    routeBox.innerHTML = `<div class="thread-route-head"><span>Route to @${esc(threadRouteAgent)}</span>${S.titleModels[threadRouteAgent] ? `<span class="model-pill">✦ ${esc(S.titleModels[threadRouteAgent])}</span>` : ''}</div>${renderRouteControlsHtml(threadRouteAgent)}`;
+    routeBox.innerHTML = `<div class="thread-route-head"><span>Route to @${esc(threadRouteAgent)}</span>${S.titleModels[threadRouteAgent] ? `<span class="model-pill">✦ ${esc(S.titleModels[threadRouteAgent])}</span>` : ''}</div><div class="cb-model-row"><span class="cb-model-lbl">Model</span><select class="cb-model-select" data-thread-route-model aria-label="Model">${modelOptionsHtml(threadRouteAgent, threadRouteModel, { showDefaultTag: true })}</select></div>${renderRouteControlsHtml(threadRouteAgent)}`;
+    const trSel = routeBox.querySelector('[data-thread-route-model]');
+    if (trSel) trSel.value = threadRouteModel;
     routeBox.hidden = false;
   } else {
     routeBox.hidden = true;
@@ -3011,6 +3216,14 @@ function renderThread(scroll) {
   $('#threadSteerText').textContent = t.status === 'waiting'
     ? `${sessionName(t)} is waiting for your answer`
     : 'Working on canvas — replies steer its next step';
+  const modelBadge = $('#chatModelBadge');
+  if (modelBadge) {
+    if (t.model) {
+      modelBadge.hidden = false;
+      modelBadge.textContent = modelLabel(t.agent, t.model);
+      modelBadge.title = `Model: ${t.model}`;
+    } else modelBadge.hidden = true;
+  }
   const accessBadge = $('#chatAccessBadge');
   if (t.access) {
     accessBadge.hidden = false;
@@ -3033,8 +3246,16 @@ $('#threadRoute').addEventListener('click', (e) => {
   const t = S.thread && S.tasks.get(S.thread);
   if (!t) return;
   const pick = e.target.closest('[data-pick-agent]');
-  if (pick) { threadRouteAgent = pick.dataset.pickAgent; renderThread(); return; }
-  if (e.target.closest('[data-route-go]')) routeTask(t.id, threadRouteAgent);
+  if (pick) {
+    threadRouteAgent = pick.dataset.pickAgent;
+    threadRouteModel = S.agentModels?.[threadRouteAgent] || '';
+    renderThread();
+    return;
+  }
+  if (e.target.closest('[data-route-go]')) routeTask(t.id, threadRouteAgent, undefined, undefined, threadRouteModel);
+});
+$('#threadRoute').addEventListener('change', (e) => {
+  if (e.target.matches('[data-thread-route-model]')) threadRouteModel = e.target.value;
 });
 $('#threadForm').addEventListener('submit', (e) => {
   e.preventDefault();

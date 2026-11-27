@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { DEFAULT_HARNESSES, harnessArgs, config, normalizeAccess } from '../../lib/dispatch.mjs';
 import { openCodeConfig } from '../../lib/opencode.mjs';
 import { cleanTitle, resolveTitleModel, titleArgsFor, detectCodexSmallModel, detectPiSmallModel, detectOpenCodeSmallModel } from '../../lib/naming.mjs';
-import { loadSettings, saveSettings, agentAccessFor, agentAccessMap } from '../../lib/settings.mjs';
+import { loadSettings, saveSettings, agentAccessFor, agentAccessMap, agentModelFor, agentModelMap } from '../../lib/settings.mjs';
+import { detectClaudeModels, detectCodexModels, detectPiModels, detectOpenCodeModels, parseAgyModelsOutput, modelsForHarness } from '../../lib/models.mjs';
 import { Store } from '../../lib/store.mjs';
 
 test('normalizeAccess defaults to full and preserves valid values', () => {
@@ -165,23 +166,127 @@ test('Store supports leaving comments and routing them to agents', () => {
   }
 });
 
-test('settings persist per-agent access permissions cleanly', () => {
+test('settings persist per-agent access permissions and default models cleanly', () => {
   const dir = mkdtempSync(join(tmpdir(), 'jdraw-settings-'));
   const file = join(dir, 'settings.json');
   try {
-    assert.deepEqual(loadSettings(file), { agentAccess: {} });
+    assert.deepEqual(loadSettings(file), { agentAccess: {}, agentModels: {} });
     assert.equal(agentAccessFor('claude', 'full', file), 'full');
+    assert.equal(agentModelFor('claude', '', file), '');
 
-    saveSettings({ agentAccess: { claude: 'canvas', codex: 'full' } }, file);
+    saveSettings({ agentAccess: { claude: 'canvas', codex: 'full' }, agentModels: { claude: 'sonnet', codex: 'gpt-6.2-sol' } }, file);
     assert.equal(agentAccessFor('claude', 'full', file), 'canvas');
     assert.equal(agentAccessFor('codex', 'canvas', file), 'full');
+    assert.equal(agentModelFor('claude', '', file), 'sonnet');
+    assert.equal(agentModelFor('codex', '', file), 'gpt-6.2-sol');
+    assert.equal(agentModelFor('agy', 'gemini-4-neon-high', file), 'gemini-4-neon-high');
     assert.deepEqual(agentAccessMap(['claude', 'codex', 'agy'], 'full', file), {
       claude: 'canvas',
       codex: 'full',
       agy: 'full',
     });
+    assert.deepEqual(agentModelMap(['claude', 'codex', 'agy'], { agy: 'gemini-4-neon-high' }, file), {
+      claude: 'sonnet',
+      codex: 'gpt-6.2-sol',
+      agy: 'gemini-4-neon-high',
+    });
+
+    // Clearing a default model back to empty resets it to harness default without touching permissions.
+    saveSettings({ agentModels: { claude: '' } }, file);
+    assert.equal(agentModelFor('claude', '', file), '');
+    assert.equal(agentAccessFor('claude', 'full', file), 'canvas');
 
     assert.throws(() => saveSettings({ agentAccess: { claude: 'invalid' } }, file), /Invalid access mode/);
+    assert.throws(() => saveSettings({ agentModels: { claude: 'bad\nmodel' } }, file), /Invalid model/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('harnessArgs omits model flag when unset and injects selected model across all harnesses', () => {
+  for (const [agent, flag] of [['claude', '--model'], ['codex', '-m'], ['pi', '--model'], ['opencode', '-m'], ['agy', '--model']]) {
+    const h = DEFAULT_HARNESSES[agent];
+    const noModel = harnessArgs(h, { access: 'full' });
+    assert.ok(!noModel.includes(flag), `${agent} should omit ${flag} when no model is chosen`);
+    assert.ok(!noModel.includes('{model}'), `${agent} should not leave {model} placeholder`);
+
+    const withModel = harnessArgs(h, { access: 'full', model: 'my-model' });
+    const idx = withModel.indexOf(flag);
+    assert.ok(idx >= 0 && withModel[idx + 1] === 'my-model', `${agent} should pass ${flag} my-model`);
+
+    const resumed = harnessArgs(h, { access: 'canvas', resuming: true, model: 'my-model' });
+    const rIdx = resumed.indexOf(flag);
+    assert.ok(rIdx >= 0 && resumed[rIdx + 1] === 'my-model', `${agent} resume should pass ${flag} my-model`);
+  }
+
+  // Custom harness with modelFlag fallback.
+  const custom = { cmd: 'my-cli', args: ['run', '{prompt}'], modelFlag: '--model' };
+  assert.deepEqual(harnessArgs(custom, { model: 'fast-1' }), ['run', '--model', 'fast-1', '{prompt}']);
+  assert.deepEqual(harnessArgs(custom, { model: '' }), ['run', '{prompt}']);
+});
+
+test('model discovery reads local harness caches and respects config overrides', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jdraw-model-list-'));
+  try {
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ model: 'opus', defaultProvider: 'opencode-go', defaultModel: 'kimi-k3' }));
+    const claude = detectClaudeModels(dir);
+    assert.ok(claude.some((m) => m.id === 'opus') && claude.some((m) => m.id === 'sonnet'));
+
+    writeFileSync(join(dir, 'models_cache.json'), JSON.stringify({
+      models: [
+        { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list' },
+        { slug: 'codex-auto-review', display_name: 'Review', visibility: 'list' },
+        { slug: 'hidden-model', display_name: 'Hidden', visibility: 'hide' },
+      ],
+    }));
+    const codex = detectCodexModels(dir);
+    assert.deepEqual(codex, [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol' }]);
+
+    writeFileSync(join(dir, 'models-store.json'), JSON.stringify({
+      'opencode-go': { models: [{ id: 'kimi-k3', name: 'Kimi K3' }, { id: 'glm-5.3', name: 'GLM 5.3' }] },
+      google: { models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }] },
+    }));
+    const pi = detectPiModels(dir);
+    assert.equal(pi[0].id, 'opencode-go/kimi-k3');
+    assert.ok(pi.some((m) => m.id === 'google/gemini-4-neon'));
+
+    const ocFile = join(dir, 'opencode.json');
+    writeFileSync(ocFile, JSON.stringify({ model: 'ollama/gemma4:e4b', provider: { ollama: { models: { 'gemma4:e4b': { name: 'gemma4:e4b' } } } } }));
+    const oc = detectOpenCodeModels(ocFile);
+    assert.equal(oc[0].id, 'ollama/gemma4:e4b');
+
+    const agy = parseAgyModelsOutput('Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n');
+    assert.deepEqual(agy, [
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+      { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+    ]);
+
+    const overridden = modelsForHarness('claude', { models: ['custom-a', { id: 'custom-b', label: 'Custom B' }], defaultModel: 'custom-c' });
+    assert.deepEqual(overridden, [
+      { id: 'custom-c', label: 'custom-c' },
+      { id: 'custom-a', label: 'custom-a' },
+      { id: 'custom-b', label: 'Custom B' },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store records explicit per-session and routed model overrides', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jdraw-store-model-'));
+  try {
+    const store = new Store(dir);
+    const t = store.createTask('main', { agent: 'claude', prompt: 'Hello', model: 'sonnet' });
+    assert.equal(t.model, 'sonnet');
+    const explicitDefault = store.createTask('main', { agent: 'claude', prompt: 'Default run', model: '' });
+    assert.equal(explicitDefault.model, '');
+
+    const c = store.createTask('main', { prompt: 'Route me', mode: 'comment' });
+    const r = store.routeTask('main', c.id, { agent: 'codex', model: 'gpt-6.2-sol' });
+    assert.equal(r.model, 'gpt-6.2-sol');
+    const r2 = store.routeTask('main', c.id, { agent: 'agy' });
+    assert.equal(r2.model, undefined);
+    store.flush();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

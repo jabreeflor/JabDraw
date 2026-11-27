@@ -12,6 +12,7 @@ import { writeFileSync } from 'node:fs';
 const argv = process.argv.slice(2);
 const arg = (k) => { const i = argv.indexOf(k); return i > -1 ? argv[i + 1] : undefined; };
 const agent = arg('--agent') || process.env.JDRAW_AGENT;
+const model = arg('--model') || '';
 const resumed = argv.includes('--resume');
 const titleModel = arg('--title-model');
 const outFile = arg('-o');
@@ -72,6 +73,8 @@ async function addNote(text, color = 'yellow') {
 if (resumed) {
   const said = (prompt.match(/^> (.*)$/m) || [])[1] || '';
   console.log(`resumed ${session}: ${said}`);
+} else if (prompt.includes('ECHO_MODEL')) {
+  console.log(`model:${model || 'default'}`);
 } else if (prompt.includes('FAIL')) {
   console.error('fake agent: something broke');
   process.exit(3);

@@ -594,6 +594,13 @@ body.chat-open.chat-floating .ctxbar { left: calc((100vw - var(--chat-w)) / 2); 
 .chat-comp-pill:hover { border-color: var(--chat-line-strong); color: var(--ink); }
 .chat-comp-pill.has-sel { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, var(--chat-surface)); color: var(--accent); font-weight: 600; }
 .chat-comp-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.chat-model-meta {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 7px; border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--chat-surface-2));
+  color: var(--ink); font-family: var(--font-mono); font-size: 10.5px; font-weight: 500;
+  max-width: 170px; overflow: hidden; text-overflow: ellipsis;
+}
 .chat-send {
   height: 26px; padding: 0 10px; border: 0; border-radius: 6px;
   background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; cursor: pointer;
@@ -893,6 +900,16 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 .mention-chip:hover { border-color: var(--accent); background: var(--bg); }
 .mention-chip .av { width: 18px; height: 18px; }
 .mention-chip kbd { font: inherit; font-size: 11px; color: var(--muted); margin-left: 2px; }
+.mention-model-chip {
+  padding: 4px 8px; gap: 4px; color: var(--muted); font-family: var(--font-mono); font-size: 11.5px;
+  max-width: 190px;
+}
+.mention-model-chip .m-model-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.mention-model-chip .m-chev { font-size: 10px; opacity: .7; }
+.mention-model-menu { min-width: 196px; max-width: 280px; max-height: 240px; overflow-y: auto; z-index: 32; }
+.mention-model-menu .mention-item { justify-content: space-between; font-size: 12px; padding: 5px 8px; }
+.mention-model-menu .m-name { font-weight: 500; }
+.mention-model-menu .m-check { color: var(--accent); font-weight: 700; margin-left: 8px; }
 
 /* ---- Right-click context menu & board dialogs ----------------------------- */
 .ctx-menu {
@@ -978,6 +995,11 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 }
 
 .model-pill.naming { color: var(--accent); animation: pulse 1.2s infinite; }
+.model-pill.session-model-pill {
+  background: color-mix(in srgb, var(--accent) 12%, var(--line));
+  color: var(--ink);
+  max-width: 132px; overflow: hidden; text-overflow: ellipsis;
+}
 .task .ttitle { display: flex; align-items: center; gap: 5px; overflow: visible; }
 .task .ttitle-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task .ttitle .model-pill { flex: none; margin-left: 0; }
@@ -1099,6 +1121,25 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
   resize: none; outline: none; min-height: 24px; max-height: 132px; overflow-y: auto;
 }
 .cb-input-row textarea::placeholder { color: var(--muted); }
+.cb-model-row {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 6px 3px 8px; border-radius: 8px;
+  background: color-mix(in srgb, var(--line) 70%, transparent);
+}
+.cb-model-lbl {
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--muted); flex: none;
+}
+.cb-model-select {
+  flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink);
+  font: inherit; font-size: 12px; font-weight: 500; padding: 2px 4px;
+  border-radius: 5px; outline: none; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.cb-model-select:hover, .cb-model-select:focus {
+  background: var(--hover, var(--line));
+}
+.cb-model-select option { background: var(--bg); color: var(--ink); }
 .cb-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding-top: 2px;
@@ -1221,23 +1262,33 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 .mention-comment-chip { border-color: var(--line); }
 .mention-comment-chip:hover { border-color: var(--accent); }
 
-/* ---- Agent permissions settings modal ------------------------------------- */
-.settingsdlg { width: min(560px, 94vw); padding: 20px 22px; }
+/* ---- Agent permissions & default model settings modal --------------------- */
+.settingsdlg { width: min(680px, 94vw); padding: 20px 22px; }
 .settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .settings-head h3 { margin: 0 0 4px; font-size: 16px; }
 .settings-head p { margin: 0; font-size: 12.5px; line-height: 1.45; }
 .settings-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .settings-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 10px 12px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--panel);
 }
-.settings-agent { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.settings-agent { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 180px; }
 .settings-agent .av { width: 28px; height: 28px; }
 .settings-agent-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-agent-name { font-weight: 650; font-size: 13.5px; display: flex; align-items: center; gap: 4px; }
 .settings-agent-desc { font-size: 11.5px; color: var(--muted); }
-.settings-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.settings-right { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.settings-model-wrap { display: inline-flex; align-items: center; gap: 5px; }
+.settings-model-lbl { font-size: 11px; color: var(--muted); font-weight: 500; }
+.settings-model {
+  max-width: 196px; min-width: 136px; height: 28px; padding: 0 8px;
+  border-radius: 7px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; font-weight: 500;
+  outline: none; cursor: pointer;
+}
+.settings-model:hover { border-color: color-mix(in srgb, var(--ink) 25%, transparent); }
+.settings-model:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
 .row-saved {
   font-size: 11px; font-weight: 600; color: #2a9d55;
   opacity: 0; transition: opacity .2s ease; pointer-events: none;

@@ -4,37 +4,60 @@
   "harnesses": {
     "claude": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "--resume", "{prompt}"],
+      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "--model", "{model}", "{prompt}"],
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "--model", "{model}", "--resume", "{prompt}"],
+      "models": [
+        { "id": "opus", "label": "Opus" },
+        { "id": "sonnet", "label": "Sonnet" },
+        { "id": "haiku", "label": "Haiku" }
+      ],
       "titleModel": "haiku",
       "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--title-model", "{titleModel}", "{prompt}"]
     },
     "codex": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "--resume", "{prompt}"],
+      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "--model", "{model}", "{prompt}"],
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "--model", "{model}", "--resume", "{prompt}"],
+      "models": [
+        { "id": "gpt-6.2-sol", "label": "GPT-6.2-Sol" },
+        { "id": "gpt-6-astra", "label": "GPT-6-Astra" },
+        { "id": "gpt-6-luna", "label": "GPT-6-Luna" }
+      ],
       "titleModel": "gpt-6-luna",
       "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--title-model", "{titleModel}", "-o", "{lastFile}", "{prompt}"]
     },
     "pi": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "--resume", "{prompt}"],
+      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "--model", "{model}", "{prompt}"],
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "--model", "{model}", "--resume", "{prompt}"],
+      "models": [
+        { "id": "anthropic/claude-sonnet-4-6", "label": "Claude Sonnet" },
+        { "id": "openai/gpt-5", "label": "GPT-5" }
+      ],
       "titleModel": "claude-haiku-5-5",
       "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--title-model", "{titleModel}", "{prompt}"]
     },
     "opencode": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-opencode.mjs", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-opencode.mjs", "--session", "{sessionId}", "{prompt}"],
+      "args": ["tests/fixtures/fake-opencode.mjs", "-m", "{model}", "{prompt}"],
+      "resumeArgs": ["tests/fixtures/fake-opencode.mjs", "--session", "{sessionId}", "-m", "{model}", "{prompt}"],
+      "models": [
+        { "id": "ollama/gemma4:e4b", "label": "gemma4:e4b (ollama)" },
+        { "id": "opencode/hy4-flash-free", "label": "HY4 Flash Free" }
+      ],
       "titleModel": "gemma4:e4b",
       "titleArgs": ["tests/fixtures/fake-opencode.mjs", "--title-model", "{titleModel}", "{prompt}"],
       "outputFormat": "opencode"
     },
     "agy": {
       "cmd": "node",
-      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "--conversation", "{sessionId}", "--resume", "{prompt}"],
+      "args": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "--model", "{model}", "{prompt}"],
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "--conversation", "{sessionId}", "--model", "{model}", "--resume", "{prompt}"],
+      "models": [
+        { "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)" },
+        { "id": "gemini-3.8-flash-high", "label": "Gemini 3.8 Flash (High)" },
+        { "id": "claude-opus-5-5-high", "label": "Claude Opus 5.5 (High)" }
+      ],
       "titleModel": "gemini-3.8-flash-low",
       "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "--title-model", "{titleModel}", "{prompt}"],
       "sessionFromOutput": "\"conversation_id\"\\s*:\\s*\"([0-9a-f-]{36})\"",
