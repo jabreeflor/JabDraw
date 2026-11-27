@@ -183,6 +183,7 @@
     <span class="sep fontsep"></span>
     <button data-act="front" title="Bring to front (])">Front</button>
     <button data-act="back" title="Send to back ([)">Back</button>
+    <button data-act="sandbox" hidden title="Turn this frame into a sandbox">Sandbox</button>
     <button data-act="tag" class="tagbtn" title="Leave a comment or ask an agent (C / @)">Comment</button>
     <button data-act="dup" title="Duplicate (⌘D)">Duplicate</button>
     <button data-act="ask" title="Copy a reference to paste into your agent">Copy ref</button>
@@ -213,6 +214,8 @@
       <svg viewBox="0 0 24 24"><path d="M7 20h12"/><path d="M5.5 14.5l8.3-8.3a2 2 0 012.8 0l2.7 2.7a2 2 0 010 2.8L12 19H8.3l-2.8-2.8a1.2 1.2 0 010-1.7z"/><path d="M11 9l4.5 4.5"/></svg></button>
     <button data-tool="frame" title="Frame / screen (F)">
       <svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg></button>
+    <button data-tool="sandbox" title="Sandbox (S)">
+      <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3" stroke-dasharray="3.5 2.5"/><rect x="9.5" y="11" width="5" height="4.5" rx="1"/><path d="M10.5 11V9.5a1.5 1.5 0 013 0V11"/></svg></button>
     <span class="sep"></span>
     <button id="tagBtn" data-tool="comment" title="Comment (C)">
       <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.4 8.4 0 01-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.4 8.4 0 013.8-.9h.5a8.5 8.5 0 018 8z"/></svg></button>
@@ -286,7 +289,7 @@
     <pre id="helpCmds"></pre>
     <p>No MCP? Any agent with a shell can use the CLI: <code>bin/jdraw.mjs read</code></p>
     <h3>Shortcuts</h3>
-    <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · D / P draw (Shift for line) · K highlight · E eraser · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
+    <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · D / P draw (Shift for line) · K highlight · E eraser · F frame · S sandbox · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
     <form method="dialog"><button>Close</button></form>
   </dialog>
 
@@ -359,6 +362,37 @@
       <h3 id="confirmTitle">Confirm</h3>
       <p id="confirmBody" class="muted"></p>
       <div class="row"><button value="cancel">Cancel</button><button id="confirmOk" value="ok" class="primary danger-btn">Confirm</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="sandboxDialog" class="sbdlg" aria-labelledby="sbDlgTitle">
+    <form id="sbDlgForm">
+      <div class="sbdlg-head">
+        <h3 id="sbDlgTitle">New sandbox</h3>
+        <p id="sbDlgDesc" class="muted">Carve out part of the canvas for one piece of work. Only the assigned agent and you can edit inside it.</p>
+      </div>
+      <div id="sbDlgInside" class="sbdlg-inside" hidden></div>
+      <label class="sbdlg-field">
+        <span class="sbdlg-lbl">Title</span>
+        <input id="sbTitleInput" type="text" maxlength="80" placeholder="e.g. Onboarding flow (optional)" autocomplete="off" />
+      </label>
+      <div class="sbdlg-field">
+        <span class="sbdlg-lbl">Agent <span id="sbAgentHint" class="sbdlg-opt">(optional — assign now or later)</span></span>
+        <div id="sbAgentPicker" class="sbdlg-agents" role="group" aria-label="Choose an agent"></div>
+      </div>
+      <div id="sbModelRow" class="sbdlg-field" hidden>
+        <span class="sbdlg-lbl">Model</span>
+        <select id="sbModel" aria-label="Model"></select>
+      </div>
+      <label id="sbPromptRow" class="sbdlg-field" hidden>
+        <span class="sbdlg-lbl">What should the agent do?</span>
+        <textarea id="sbPrompt" rows="3" placeholder="Describe the work for this sandbox…"></textarea>
+      </label>
+      <p id="sbDlgErr" class="dlg-err" hidden></p>
+      <div class="row">
+        <button type="button" id="sbDlgCancel">Cancel</button>
+        <button id="sbDlgSubmit" type="submit" class="primary">Create sandbox</button>
+      </div>
     </form>
   </dialog>
 

@@ -131,3 +131,112 @@ test('when a helper\'s sandbox grows, its parent grows with it', async ({ reques
   expect(s2.y).toBe(i.y);
   expect(s2.x).toBeGreaterThan(i.x + i.w);
 });
+
+test('human draws an unassigned sandbox by hand, agents are blocked until assigned, then assigns from inside', async ({ page, request }, info) => {
+  const board = newBoard(info);
+  await open(page, board);
+
+  // Pick Sandbox tool with S and drag a box on the canvas.
+  await page.keyboard.press('s');
+  await expect(page.locator('#toolbar [data-tool="sandbox"]')).toHaveClass(/on/);
+  await page.mouse.move(320, 220);
+  await page.mouse.down();
+  await page.mouse.move(760, 520, { steps: 6 });
+  await page.mouse.up();
+
+  await expect(page.locator('#sandboxDialog')).toBeVisible();
+  await page.locator('#sbTitleInput').fill('Auth redesign');
+  await page.locator('#sbDlgSubmit').click();
+  await expect(page.locator('#sandboxDialog')).toBeHidden();
+
+  const frames = await elements(request, board, 'frame');
+  expect(frames).toHaveLength(1);
+  const sb = frames[0];
+  expect(sb.sandbox).toBe(true);
+  expect(sb.session).toBeUndefined();
+  expect(sb.text).toBe('Auth redesign');
+
+  // Unassigned human sandbox shows summary card with "unassigned" and refuses stray agents.
+  const card = page.locator(`.sbcover[data-sb-id="${sb.id}"] .sbcard`);
+  await expect(card).toContainText('Auth redesign');
+  await expect(card).toContainText('unassigned');
+  await expect(card.locator('.sbx-assign')).toBeVisible();
+
+  const stray = await session(request, board, 'pi', 'Unrelated work');
+  const blockedAdd = await asAgent(request, 'canvas_add', {
+    board,
+    elements: [{ type: 'note', x: sb.x + 20, y: sb.y + 20, w: 60, h: 60 }],
+  }, 'pi', stray);
+  expect(blockedAdd.status()).toBe(400);
+  expect((await blockedAdd.json()).error).toMatch(/reserved by the human/);
+  expect((await asAgent(request, 'canvas_delete', { board, ids: [sb.id] }, 'pi', stray)).status()).toBe(400);
+
+  // Step in, then assign an agent from the sandbox bar.
+  await card.locator('.sbx-enter').click();
+  await expect(page.locator('#sbbar')).toContainText('Auth redesign');
+  await expect(page.locator('#sbbar .sbx-assign-bar')).toBeVisible();
+  await page.locator('#sbbar .sbx-assign-bar').click();
+
+  await expect(page.locator('#sandboxDialog')).toBeVisible();
+  await page.locator('#sbAgentPicker [data-agent="codex"]').click();
+  await page.locator('#sbPrompt').fill('ECHO_MODEL Build the login card');
+  await page.locator('#sbDlgSubmit').click();
+  await expect(page.locator('#sandboxDialog')).toBeHidden();
+
+  // The frame is now owned by the new session, and canvas_sandbox returns it idempotently.
+  const updated = (await elements(request, board, 'frame'))[0];
+  expect(updated.session).toBeTruthy();
+  const claimed = await ok(request, 'canvas_sandbox', { board }, 'codex', updated.session);
+  expect(claimed.sandbox).toBe(sb.id);
+  expect(claimed.created).toBe(false);
+  const { added: [note] } = await ok(request, 'canvas_add', { board, elements: [{ type: 'note', text: 'login' }] }, 'codex', updated.session);
+  expect(note.x).toBeGreaterThanOrEqual(updated.x);
+  expect(note.y).toBeGreaterThanOrEqual(updated.y);
+});
+
+test('human converts an existing frame with notes into a sandbox and nests a child sandbox inside it', async ({ page, request }, info) => {
+  const board = newBoard(info);
+  // Create a plain frame with a note inside via human ops.
+  const frameId = 'f-plain';
+  const noteId = 'n-inside';
+  await request.post(`/api/ops?board=${board}`, {
+    data: {
+      ops: [
+        { op: 'add', element: { id: frameId, type: 'frame', x: 100, y: 100, w: 900, h: 600, color: 'white', text: 'Checkout', z: 0 } },
+        { op: 'add', element: { id: noteId, type: 'note', x: 160, y: 180, w: 200, h: 140, color: 'yellow', text: 'Cart items', z: 1 } },
+      ],
+    },
+  });
+
+  await open(page, board);
+  // Select the frame via its label and click "Sandbox" in the selection bar.
+  await page.locator(`[data-id="${frameId}"] > .label`).click();
+  await expect(page.locator('#ctxbar [data-act="sandbox"]')).toBeVisible();
+  await page.locator('#ctxbar [data-act="sandbox"]').click();
+
+  await expect(page.locator('#sandboxDialog')).toBeVisible();
+  await expect(page.locator('#sbDlgInside')).toContainText('Includes 1 element inside');
+  await page.locator('#sbAgentPicker [data-agent="claude"]').click();
+  await page.locator('#sbPrompt').fill('ECHO_MODEL Redesign checkout');
+  await page.locator('#sbDlgSubmit').click();
+  await expect(page.locator('#sandboxDialog')).toBeHidden();
+
+  const frames = await elements(request, board, 'frame');
+  const outer = frames.find((f) => f.id === frameId);
+  expect(outer.sandbox).toBe(true);
+  expect(outer.session).toBeTruthy();
+
+  // Verify the note inside became a target of the new session.
+  const tasksRes = await (await request.get(`/api/tasks?board=${board}`)).json();
+  const leadTask = tasksRes.tasks.find((t) => t.id === outer.session);
+  expect(leadTask.targets).toContain(noteId);
+
+  // Creating a sandbox inside the outer sandbox via API automatically sets parentTask.
+  const childRes = await request.post(`/api/sandboxes?board=${board}`, {
+    data: { x: 420, y: 180, w: 420, h: 320, title: 'Payment step', agent: 'codex', prompt: 'ECHO_MODEL Handle cards', dispatch: false },
+  });
+  expect(childRes.ok(), await childRes.text()).toBeTruthy();
+  const child = await childRes.json();
+  expect(child.task.parentTask).toBe(outer.session);
+  expect(child.frame.session).toBe(child.task.id);
+});
