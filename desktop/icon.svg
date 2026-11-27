@@ -1,31 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <filter id="sh-b" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.28"/>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.34"/>
     </filter>
-    <filter id="es-b" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.32"/>
+    <filter id="ov" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.55"/>
     </filter>
-    <clipPath id="clip-b"><path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z"/></clipPath>
-    <linearGradient id="sheen-b" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.10"/>
-      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity="0.08"/>
-    </linearGradient>
-    <linearGradient id="bg-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262626"/><stop offset="1" stop-color="#141414"/></linearGradient>
+    <clipPath id="clip"><path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1D1B26"/><stop offset="1" stop-color="#0C0B10"/></linearGradient>
+    <linearGradient id="g1" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#10B981"/><stop offset="0.55" stop-color="#3B82F6"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient>
+    <linearGradient id="g2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8B5CF6"/><stop offset="0.5" stop-color="#F43F5E"/><stop offset="1" stop-color="#F59E0B"/></linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.11"/><stop offset="0.45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.1"/></linearGradient>
   </defs>
-  <g filter="url(#sh-b)"><path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z" fill="url(#bg-b)"/></g>
-  <g clip-path="url(#clip-b)">
-    
-    
-      <g transform="rotate(45 512 512)" filter="url(#es-b)">
-        <rect x="292" y="292" width="208" height="208" rx="34" fill="#ffe58f"/>
-        <rect x="524" y="292" width="208" height="208" rx="34" fill="#b5d3ff"/>
-        <rect x="292" y="524" width="208" height="208" rx="34" fill="#ffb8d2"/>
-        <rect x="524" y="524" width="208" height="208" rx="34" fill="#bdebb0"/>
-      </g>
-    
-    <path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z" fill="url(#sheen-b)"/>
+  <g filter="url(#sh)"><path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z" fill="url(#bg)"/></g>
+  <g clip-path="url(#clip)">
+    <g transform="translate(22 14)">
+      <path d="M326 654 C276 564, 344 452, 488 452 C622 452, 690 370, 650 282" fill="none" stroke="url(#g1)" stroke-width="94" stroke-linecap="round"/>
+      <path d="M650 282 C608 190, 492 228, 520 364 L556 558 C580 688, 474 772, 376 728 C354 718, 338 690, 326 654" fill="none" stroke="url(#g2)" stroke-width="94" stroke-linecap="round" filter="url(#ov)"/>
+      <circle cx="650" cy="282" r="24" fill="#FFFFFF"/>
+      <circle cx="326" cy="654" r="24" fill="#FFFFFF"/>
+    </g>
+    <path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z" fill="url(#sheen)"/>
   </g>
-  <path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z" fill="none" stroke="#fff" stroke-opacity="0.08" stroke-width="4"/>
+  <path d="M100 285 C100 152 152 100 285 100 L739 100 C872 100 924 152 924 285 L924 739 C924 872 872 924 739 924 L285 924 C152 924 100 872 100 739 Z" fill="none" stroke="#fff" stroke-opacity="0.09" stroke-width="4"/>
 </svg>
