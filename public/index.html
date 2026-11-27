@@ -53,12 +53,24 @@
       <span id="sbTitle" class="sb-name">Layers</span>
       <span id="sbCount" class="sb-count"></span>
       <span class="grow"></span>
+      <button id="sbNewFolder" class="sbtoggle" title="New folder" aria-label="New folder"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/><path d="M12 11v6M9 14h6"/></svg></button>
       <button id="sbNewBoard" class="sbtoggle" title="New board" aria-label="New board"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="sbCopyMd" class="sbtoggle" title="Copy as Markdown" aria-label="Copy as Markdown"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg></button>
       <button id="sidebarClose" class="sbtoggle" title="Collapse (⌘\)" aria-label="Collapse sidebar"><svg viewBox="0 0 24 24"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg></button>
     </div>
     <section class="sb-pane" data-pane="boards">
-      <ol id="sbBoards" class="sb-list"></ol>
+      <div class="sb-search">
+        <input id="sbBoardFilter" class="sb-filter" type="search" placeholder="Search boards…" autocomplete="off" spellcheck="false" />
+        <button id="sbBoardSort" class="sb-fbtn sb-sort-btn" type="button" data-sort="alpha" title="Sort: A–Z (click for Recently edited)" aria-label="Sort boards">
+          <svg viewBox="0 0 24 24"><path d="M4 7h11M4 12h8M4 17h5M17 7v10m0 0l-3-3m3 3l3-3"/></svg>
+        </button>
+      </div>
+      <div id="sbPinnedWrap" class="sb-pinned-wrap" hidden>
+        <div class="sb-sec-lbl">Pinned</div>
+        <ol id="sbPinned" class="sb-list sb-boards"></ol>
+      </div>
+      <ol id="sbBoards" class="sb-list sb-boards"></ol>
+      <div id="sbRootDrop" class="sb-root-drop" hidden>Drop here to move to top level</div>
     </section>
     <section class="sb-pane" data-pane="layers">
       <div class="sb-search">

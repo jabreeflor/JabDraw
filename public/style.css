@@ -700,7 +700,7 @@ body.sb-open #topbar { left: calc(var(--rail-w) + var(--sb-w) + 12px); }
 .sb-head .sb-name { font-size: 14px; font-weight: 650; }
 .sb-head .sb-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .sb-head .grow { flex: 1; }
-body:not([data-section="layers"]) #sbCount, body:not([data-section="boards"]) #sbNewBoard { display: none; }
+body:not([data-section="layers"]) #sbCount, body:not([data-section="boards"]) #sbNewBoard, body:not([data-section="boards"]) #sbNewFolder { display: none; }
 .sbtoggle { width: 28px; height: 28px; border: 0; background: none; border-radius: 7px; display: grid; place-items: center; cursor: pointer; color: var(--muted); padding: 0; }
 .sbtoggle:hover { background: var(--line); color: var(--ink); }
 .sbtoggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -1328,6 +1328,88 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 .settings-foot .grow { flex: 1; }
 .settings-foot form button.primary {
   background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600;
+}
+
+/* ---- Boards organization (folders, pinned, search, sort, DnD) ------------- */
+.sb-pane[data-pane="boards"] { overflow: hidden; }
+.sb-sort-btn { transition: background .12s, color .12s; }
+.sb-sort-btn.on { color: var(--accent); }
+.sb-pinned-wrap {
+  flex: none; display: flex; flex-direction: column;
+  max-height: 36%; margin-bottom: 6px; padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.sb-pinned-wrap[hidden] { display: none; }
+.sb-pinned-wrap .sb-list { flex: 0 1 auto; }
+.sb-sec-lbl {
+  padding: 2px 8px 4px; font-size: 10px; font-weight: 650;
+  text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+}
+.sb-boards li {
+  position: relative; gap: 6px;
+  padding: 5px 6px 5px calc(8px + var(--depth, 0) * 16px);
+  user-select: none;
+}
+.sb-boards li.sb-folder { font-weight: 500; }
+.sb-boards li.sb-folder .sb-chev {
+  width: 12px; height: 12px; flex: none; color: var(--muted);
+  transition: transform .14s ease;
+}
+.sb-boards li.sb-folder.open .sb-chev { transform: rotate(90deg); }
+.sb-boards li.sb-folder .sb-ficon { width: 15px; height: 15px; color: var(--muted); }
+.sb-boards li .sb-btext {
+  display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px;
+}
+.sb-boards li .sb-bpath {
+  font-size: 10.5px; color: var(--muted); font-weight: 400;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sb-boards li .sb-row-acts {
+  display: none; align-items: center; gap: 2px; flex: none; margin-left: auto;
+}
+.sb-boards li:hover .sb-row-acts,
+.sb-boards li:focus-within .sb-row-acts,
+.sb-boards li.pinned .sb-row-acts { display: inline-flex; }
+.sb-boards li:hover > .meta,
+.sb-boards li:focus-within > .meta { display: none; }
+.sb-boards li.pinned:not(:hover):not(:focus-within) .sb-act-btn:not(.pinned) { display: none; }
+.sb-act-btn {
+  width: 20px; height: 20px; border: 0; padding: 0; border-radius: 4px;
+  background: none; color: var(--muted); cursor: pointer;
+  display: grid; place-items: center; flex: none;
+}
+.sb-act-btn:hover { background: var(--line); color: var(--ink); }
+.sb-act-btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sb-pin-btn.pinned, .sb-list li .sb-pin-btn.pinned svg { color: var(--accent); }
+.sb-pin-btn.pinned svg { fill: currentColor; }
+.sb-boards li.sb-empty-folder {
+  color: var(--muted); font-size: 11.5px; font-style: italic;
+  cursor: default; padding-top: 3px; padding-bottom: 3px;
+}
+.sb-boards li.sb-empty-folder:hover { background: none; }
+.sb-boards li.sb-empty {
+  color: var(--muted); font-size: 12px; cursor: default;
+  white-space: normal; justify-content: space-between; padding: 8px;
+}
+.sb-boards li.sb-empty:hover { background: none; }
+.sb-boards li.newboard, .sb-boards li.newfolder { cursor: default; padding-top: 3px; padding-bottom: 3px; }
+.sb-boards li.newboard:hover, .sb-boards li.newfolder:hover { background: none; }
+.sb-boards li.dragging { opacity: .4; }
+.sb-boards li.drop-over {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.sb-root-drop {
+  flex: none; margin: 6px 4px 2px; padding: 7px 8px;
+  border: 1.5px dashed color-mix(in srgb, var(--ink) 22%, transparent);
+  border-radius: 6px; text-align: center; font-size: 11.5px; color: var(--muted);
+  transition: border-color .12s, background .12s, color .12s;
+}
+.sb-root-drop[hidden] { display: none; }
+.sb-root-drop.drop-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent); font-weight: 500;
 }
 
 /* ---- tldraw-style floating Draw style panel ------------------------------- */

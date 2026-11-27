@@ -111,6 +111,8 @@ const S = {
   defaultAccess: 'full',
   clipboard: null,
   commentPop: null, // { id, agent }
+  boards: [],
+  org: { folders: [], boardFolders: {}, pinned: [], updatedAt: {} },
   drawStyle: (() => {
     const def = {
       pen: { color: 'black', size: 'm', dash: 'draw', fill: 'none', opacity: 1 },
@@ -603,7 +605,16 @@ function send(ops) {
   if (!ops.length) return;
   sendChain = sendChain.then(() => fetch(`/api/ops?board=${BOARD}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: CLIENT_ID, ops }),
-  }).then((r) => r.json()).then((r) => { if (r.version) S.version = r.version; if (r.error) toast(r.error); })
+  }).then((r) => r.json()).then((r) => {
+    if (r.version) {
+      S.version = r.version;
+      if (S.org?.updatedAt) {
+        S.org.updatedAt[BOARD] = Date.now();
+        if (sectionOpen('boards') && boardSort === 'recent') renderSidebarBoards();
+      }
+    }
+    if (r.error) toast(r.error);
+  })
     .catch(() => toast('Could not save. Is the server running?')));
 }
 
@@ -696,7 +707,7 @@ async function loadState() {
   if (r.defaultAccess) S.defaultAccess = r.defaultAccess;
   renderAgents();
   renderTasks();
-  renderBoards(r.boards);
+  renderBoards(r.boards, r.org);
   renderAll();
 }
 
@@ -730,7 +741,7 @@ function connect() {
       if (tagOpen) syncTagModelUi();
       if (S.commentPop) renderCommentPopover();
     }
-    else if (ev.type === 'boards') { renderBoards(ev.boards); }
+    else if (ev.type === 'boards') { renderBoards(ev.boards, ev.org); }
     else if (ev.type === 'board-renamed' && ev.from === BOARD && ev.to) { location.search = `?board=${encodeURIComponent(ev.to)}`; }
     else if (ev.type === 'board-deleted' && ev.board === BOARD) { location.search = `?board=${encodeURIComponent(ev.next || 'main')}`; }
     else if (ev.type === 'task') onTask(ev.task, ev.created);
@@ -897,12 +908,138 @@ document.addEventListener('pointerdown', (e) => {
 
 setInterval(renderAgents, 5000);
 
-function renderBoards(boards = []) {
+const BOARD_SORT_KEY = 'jdraw:board-sort';
+const BOARD_COLLAPSED_KEY = 'jdraw:board-collapsed';
+let boardSort = localStorage.getItem(BOARD_SORT_KEY) === 'recent' ? 'recent' : 'alpha';
+let boardSearch = '';
+let collapsedFolders = new Set();
+let revealedCurrentBoard = false;
+try {
+  const saved = JSON.parse(localStorage.getItem(BOARD_COLLAPSED_KEY) || '[]');
+  if (Array.isArray(saved)) collapsedFolders = new Set(saved.map(String));
+} catch {}
+function saveCollapsedFolders() {
+  localStorage.setItem(BOARD_COLLAPSED_KEY, JSON.stringify([...collapsedFolders]));
+}
+
+const orgFolders = () => S.org?.folders || [];
+const folderById = (id) => orgFolders().find((f) => f.id === id) || null;
+const boardFolderOf = (name) => {
+  const fid = S.org?.boardFolders?.[name];
+  return fid && folderById(fid) ? fid : null;
+};
+const isBoardPinned = (name) => (S.org?.pinned || []).includes(name);
+function folderPathNames(id) {
+  const names = [];
+  const seen = new Set();
+  let cur = id;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const f = folderById(cur);
+    if (!f) break;
+    names.unshift(f.name);
+    cur = f.parentId || null;
+  }
+  return names;
+}
+function folderDescendantIds(id) {
+  const set = new Set([id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const f of orgFolders()) {
+      if (f.parentId && set.has(f.parentId) && !set.has(f.id)) { set.add(f.id); changed = true; }
+    }
+  }
+  return set;
+}
+function folderTreeFlat(parentId = null, depth = 0, out = []) {
+  const kids = orgFolders()
+    .filter((f) => (f.parentId || null) === parentId)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  for (const f of kids) {
+    out.push({ folder: f, depth });
+    folderTreeFlat(f.id, depth + 1, out);
+  }
+  return out;
+}
+function sortBoardList(names) {
+  const updated = S.org?.updatedAt || {};
+  return [...names].sort((a, b) => {
+    if (boardSort === 'recent') {
+      const dt = (updated[b] || 0) - (updated[a] || 0);
+      if (dt) return dt;
+    }
+    return a.localeCompare(b, undefined, { sensitivity: 'base' });
+  });
+}
+function expandFolderAncestors(folderId) {
+  let changed = false;
+  let cur = folderId;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (collapsedFolders.delete(cur)) changed = true;
+    cur = folderById(cur)?.parentId || null;
+  }
+  if (changed) saveCollapsedFolders();
+}
+function formatShortAge(ms) {
+  if (!ms) return '';
+  const diff = Math.max(0, Date.now() - ms);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 14) return `${days}d`;
+  const wks = Math.floor(days / 7);
+  if (wks < 8) return `${wks}w`;
+  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function renderBoards(boards = [], org = null) {
   const sel = $('#boardPicker');
   const names = [...new Set([...boards, BOARD])].sort();
-  sel.innerHTML = names.map((b) => `<option ${b === BOARD ? 'selected' : ''}>${b}</option>`).join('')
-    + '<option value="__new">+ New board…</option><option value="__import">Import board…</option><option value="__export">Export current board</option>';
   S.boards = names;
+  if (org) {
+    S.org = {
+      folders: Array.isArray(org.folders) ? org.folders : [],
+      boardFolders: org.boardFolders && typeof org.boardFolders === 'object' ? org.boardFolders : {},
+      pinned: Array.isArray(org.pinned) ? org.pinned : [],
+      updatedAt: org.updatedAt && typeof org.updatedAt === 'object' ? org.updatedAt : {},
+    };
+    if (!revealedCurrentBoard) {
+      revealedCurrentBoard = true;
+      const curFid = boardFolderOf(BOARD);
+      if (curFid) expandFolderAncestors(curFid);
+    }
+  }
+  const byFolder = new Map();
+  const rootBoards = [];
+  for (const b of sortBoardList(names)) {
+    const fid = boardFolderOf(b);
+    if (fid) {
+      if (!byFolder.has(fid)) byFolder.set(fid, []);
+      byFolder.get(fid).push(b);
+    } else rootBoards.push(b);
+  }
+  const hasGrouped = byFolder.size > 0;
+  const opt = (b) => `<option value="${esc(b)}"${b === BOARD ? ' selected' : ''}>${esc(b)}</option>`;
+  let html = '';
+  if (!hasGrouped) {
+    html = names.map(opt).join('');
+  } else {
+    if (rootBoards.length) html += `<optgroup label="Boards">${rootBoards.map(opt).join('')}</optgroup>`;
+    for (const { folder } of folderTreeFlat()) {
+      const list = byFolder.get(folder.id);
+      if (!list?.length) continue;
+      html += `<optgroup label="${esc(folderPathNames(folder.id).join(' / '))}">${list.map(opt).join('')}</optgroup>`;
+    }
+  }
+  html += '<option value="__new">+ New board…</option><option value="__import">Import board…</option><option value="__export">Export current board</option>';
+  sel.innerHTML = html;
   renderSidebarBoards();
 }
 $('#boardPicker').onchange = (e) => {
@@ -971,32 +1108,400 @@ $('#sidebarClose').onclick = () => setSidebar(false);
   else applySection(SECTIONS.includes(saved) ? saved : last, true); // '1' from the old sidebar = open
 }
 
-function renderSidebarBoards() {
-  const list = $('#sbBoards');
-  const icon = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>';
-  list.innerHTML = (S.boards || []).map((b) => `<li data-board="${esc(b)}" class="${b === BOARD ? 'on' : ''}" title="${esc(b)}">${icon}<span class="lbl">${esc(b)}</span></li>`).join('');
+const BOARD_ICON_SVG = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>';
+const CHEV_SVG = '<svg class="sb-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
+const FOLDER_CLOSED_SVG = '<svg class="sb-ficon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>';
+const FOLDER_OPEN_SVG = '<svg class="sb-ficon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v1H5.5a1.5 1.5 0 00-1.45 1.12L3 15V7z"/><path d="M4.05 11.12A1.5 1.5 0 015.5 10h15a1 1 0 01.97 1.24l-1.5 6A2 2 0 0118.03 19H5a2 2 0 01-1.95-2.44l1-5.44z"/></svg>';
+const PIN_SVG = '<svg viewBox="0 0 24 24"><path d="M12 17v5M9 4h6l-1 5 3 3v1H7v-1l3-3-1-5z"/></svg>';
+const PLUS_SM_SVG = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+const SORT_ALPHA_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h11M4 12h8M4 17h5M17 7v10m0 0l-3-3m3 3l3-3"/></svg>';
+const SORT_RECENT_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>';
+
+function renderBoardRowHtml(name, { depth = 0, showPath = false } = {}) {
+  const pinned = isBoardPinned(name);
+  const fid = boardFolderOf(name);
+  const pathStr = showPath && fid ? folderPathNames(fid).join(' / ') : '';
+  const age = boardSort === 'recent' ? formatShortAge(S.org?.updatedAt?.[name]) : '';
+  return `<li data-board="${esc(name)}" class="sb-board${name === BOARD ? ' on' : ''}${pinned ? ' pinned' : ''}" style="--depth:${depth}" draggable="true" title="${esc(name)}${pathStr ? ` (${esc(pathStr)})` : ''}">
+    ${BOARD_ICON_SVG}
+    <span class="sb-btext"><span class="lbl">${esc(name)}</span>${pathStr ? `<span class="sb-bpath">${esc(pathStr)}</span>` : ''}</span>
+    ${age ? `<span class="meta">${esc(age)}</span>` : ''}
+    <span class="sb-row-acts">
+      <button type="button" class="sb-act-btn sb-pin-btn${pinned ? ' pinned' : ''}" data-pin-board="${esc(name)}" title="${pinned ? 'Unpin board' : 'Pin board'}" aria-label="${pinned ? 'Unpin board' : 'Pin board'}">${PIN_SVG}</button>
+    </span>
+  </li>`;
 }
-$('#sbBoards').onclick = (e) => { const li = e.target.closest('li[data-board]'); if (li) openBoard(li.dataset.board); };
-function newBoardField() {
+
+function syncBoardSortBtn() {
+  const btn = $('#sbBoardSort');
+  if (!btn) return;
+  const recent = boardSort === 'recent';
+  btn.dataset.sort = boardSort;
+  btn.classList.toggle('on', recent);
+  btn.innerHTML = recent ? SORT_RECENT_SVG : SORT_ALPHA_SVG;
+  btn.title = recent ? 'Sorted by recently edited (click for A–Z)' : 'Sorted A–Z (click for recently edited)';
+  btn.setAttribute('aria-label', recent ? 'Sorted by recently edited' : 'Sorted A to Z');
+}
+
+function setBoardSort(mode) {
+  boardSort = mode === 'recent' ? 'recent' : 'alpha';
+  localStorage.setItem(BOARD_SORT_KEY, boardSort);
+  renderBoards(S.boards);
+}
+
+let pendingBoardsRender = false;
+function renderSidebarBoards() {
+  syncBoardSortBtn();
   const list = $('#sbBoards');
-  if (list.querySelector('.newboard')) return list.querySelector('input').focus();
+  const pinnedWrap = $('#sbPinnedWrap');
+  const pinnedList = $('#sbPinned');
+  if (!list) return;
+  if (list.querySelector('li.newboard, li.newfolder')) {
+    pendingBoardsRender = true;
+    return;
+  }
+  pendingBoardsRender = false;
+
+  const allBoards = S.boards || [];
+  const boardSet = new Set(allBoards);
+  const query = boardSearch.trim().toLowerCase();
+
+  // Pinned section (hidden while searching so results aren't duplicated)
+  const pinnedBoards = (S.org?.pinned || []).filter((b) => boardSet.has(b));
+  if (!query && pinnedBoards.length) {
+    pinnedWrap.hidden = false;
+    pinnedList.innerHTML = pinnedBoards.map((b) => renderBoardRowHtml(b, { depth: 0, showPath: true })).join('');
+  } else {
+    pinnedWrap.hidden = true;
+    pinnedList.innerHTML = '';
+  }
+
+  // Search mode: flat filtered list with folder paths
+  if (query) {
+    const matches = sortBoardList(allBoards.filter((b) => {
+      if (b.toLowerCase().includes(query)) return true;
+      const fid = boardFolderOf(b);
+      return fid ? folderPathNames(fid).join(' / ').toLowerCase().includes(query) : false;
+    }));
+    if (!matches.length) {
+      list.innerHTML = `<li class="sb-empty"><span>No boards matching “${esc(boardSearch.trim())}”</span><button type="button" class="sb-link" data-clear-bfilter>Clear</button></li>`;
+      return;
+    }
+    list.innerHTML = matches.map((b) => renderBoardRowHtml(b, { depth: 0, showPath: true })).join('');
+    return;
+  }
+
+  // Tree mode: nested folders + boards
+  const folders = orgFolders();
+  const foldersByParent = new Map();
+  for (const f of folders) {
+    const p = f.parentId || null;
+    if (!foldersByParent.has(p)) foldersByParent.set(p, []);
+    foldersByParent.get(p).push(f);
+  }
+  for (const arr of foldersByParent.values()) arr.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+  const boardsByFolder = new Map();
+  for (const b of allBoards) {
+    const fid = boardFolderOf(b);
+    if (!boardsByFolder.has(fid)) boardsByFolder.set(fid, []);
+    boardsByFolder.get(fid).push(b);
+  }
+  for (const [k, arr] of boardsByFolder) boardsByFolder.set(k, sortBoardList(arr));
+
+  const countMemo = new Map();
+  const countIn = (fid) => {
+    if (countMemo.has(fid)) return countMemo.get(fid);
+    let n = (boardsByFolder.get(fid) || []).length;
+    for (const sub of foldersByParent.get(fid) || []) n += countIn(sub.id);
+    countMemo.set(fid, n);
+    return n;
+  };
+
+  const rows = [];
+  const walk = (parentId, depth) => {
+    for (const f of foldersByParent.get(parentId) || []) {
+      const open = !collapsedFolders.has(f.id);
+      const n = countIn(f.id);
+      rows.push(`<li data-folder="${esc(f.id)}" class="sb-folder${open ? ' open' : ''}" style="--depth:${depth}" draggable="true" title="${esc(f.name)}">
+        ${CHEV_SVG}${open ? FOLDER_OPEN_SVG : FOLDER_CLOSED_SVG}
+        <span class="lbl">${esc(f.name)}</span>
+        ${n ? `<span class="meta">${n}</span>` : ''}
+        <span class="sb-row-acts">
+          <button type="button" class="sb-act-btn" data-folder-new-board="${esc(f.id)}" title="New board in ${esc(f.name)}" aria-label="New board in ${esc(f.name)}">${PLUS_SM_SVG}</button>
+        </span>
+      </li>`);
+      if (open) {
+        const subFolders = foldersByParent.get(f.id) || [];
+        const subBoards = boardsByFolder.get(f.id) || [];
+        if (!subFolders.length && !subBoards.length) {
+          rows.push(`<li class="sb-empty-folder" data-empty-folder="${esc(f.id)}" style="--depth:${depth + 1}">Empty folder</li>`);
+        } else {
+          walk(f.id, depth + 1);
+        }
+      }
+    }
+    for (const b of boardsByFolder.get(parentId) || []) {
+      rows.push(renderBoardRowHtml(b, { depth }));
+    }
+  };
+  walk(null, 0);
+  list.innerHTML = rows.join('');
+}
+
+async function orgPost(path, body) {
+  const r = await fetch(path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) { toast(r.error); return null; }
+  if (r.boards) renderBoards(r.boards, r.org);
+  return r;
+}
+
+async function togglePinBoard(name) {
+  const next = !isBoardPinned(name);
+  await orgPost('/api/boards/pin', { board: name, pinned: next });
+}
+
+async function moveBoardToFolder(name, folderId) {
+  if (boardFolderOf(name) === (folderId || null)) return;
+  const r = await orgPost('/api/boards/move', { board: name, folderId: folderId || null });
+  if (!r) return;
+  if (folderId) { expandFolderAncestors(folderId); renderSidebarBoards(); }
+  const f = folderId ? folderById(folderId) : null;
+  toast(f ? `Moved "${name}" to "${f.name}"` : `Moved "${name}" to top level`);
+}
+
+async function moveFolderTo(id, parentId) {
+  const f = folderById(id);
+  if (!f || (f.parentId || null) === (parentId || null)) return;
+  const r = await orgPost('/api/boards/folders/move', { id, parentId: parentId || null });
+  if (!r) return;
+  if (parentId) { expandFolderAncestors(parentId); renderSidebarBoards(); }
+  const dest = parentId ? folderById(parentId) : null;
+  toast(dest ? `Moved "${f.name}" into "${dest.name}"` : `Moved "${f.name}" to top level`);
+}
+
+function handleBoardsListClick(e) {
+  const clearBtn = e.target.closest('[data-clear-bfilter]');
+  if (clearBtn) {
+    boardSearch = '';
+    const f = $('#sbBoardFilter'); if (f) f.value = '';
+    renderSidebarBoards();
+    return;
+  }
+  const pinBtn = e.target.closest('[data-pin-board]');
+  if (pinBtn) {
+    e.stopPropagation();
+    togglePinBoard(pinBtn.dataset.pinBoard);
+    return;
+  }
+  const newInBtn = e.target.closest('[data-folder-new-board]');
+  if (newInBtn) {
+    e.stopPropagation();
+    newBoardField(newInBtn.dataset.folderNewBoard);
+    return;
+  }
+  const folderLi = e.target.closest('li[data-folder]');
+  if (folderLi) {
+    const id = folderLi.dataset.folder;
+    if (collapsedFolders.has(id)) collapsedFolders.delete(id);
+    else collapsedFolders.add(id);
+    saveCollapsedFolders();
+    renderSidebarBoards();
+    return;
+  }
+  const li = e.target.closest('li[data-board]');
+  if (li) openBoard(li.dataset.board);
+}
+$('#sbBoards').onclick = handleBoardsListClick;
+$('#sbPinned').onclick = handleBoardsListClick;
+
+$('#sbBoardFilter').oninput = (e) => {
+  boardSearch = e.target.value;
+  renderSidebarBoards();
+};
+$('#sbBoardFilter').onkeydown = (e) => {
+  if (e.key === 'Escape' && boardSearch) {
+    e.preventDefault();
+    boardSearch = '';
+    e.target.value = '';
+    renderSidebarBoards();
+  }
+};
+$('#sbBoardSort').onclick = () => setBoardSort(boardSort === 'alpha' ? 'recent' : 'alpha');
+
+function newBoardField(folderId = null) {
+  if (folderId) {
+    expandFolderAncestors(folderId);
+    if (boardSearch) { boardSearch = ''; $('#sbBoardFilter').value = ''; }
+    renderSidebarBoards();
+  }
+  const list = $('#sbBoards');
+  const existing = list.querySelector('.newboard');
+  if (existing) return existing.querySelector('input').focus();
   const li = document.createElement('li');
   li.className = 'newboard';
-  li.innerHTML = '<input class="sb-filter" placeholder="board-name" maxlength="64" spellcheck="false" autocomplete="off" style="flex:1;margin:0">';
-  list.append(li);
+  const depth = folderId ? folderPathNames(folderId).length : 0;
+  li.style.setProperty('--depth', String(depth));
+  li.innerHTML = `${BOARD_ICON_SVG}<input class="sb-filter" placeholder="board-name" maxlength="64" spellcheck="false" autocomplete="off" style="flex:1;margin:0">`;
+  const anchor = folderId ? list.querySelector(`li[data-folder="${CSS.escape(folderId)}"]`) : null;
+  if (anchor) anchor.after(li);
+  else list.append(li);
   const input = li.querySelector('input');
-  const done = () => li.remove();
-  input.onkeydown = (e) => {
-    if (e.key === 'Escape') return done();
+  let keepOpen = false;
+  const done = () => {
+    if (keepOpen || !li.isConnected) return;
+    li.remove();
+    if (pendingBoardsRender) renderSidebarBoards();
+  };
+  input.onkeydown = async (e) => {
+    if (e.key === 'Escape') { keepOpen = false; return done(); }
     if (e.key !== 'Enter') return;
     const v = input.value.trim().replace(/\s+/g, '-');
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(v)) { input.setCustomValidity('x'); input.style.borderColor = '#c33'; toast('Board names use letters, numbers, - and _'); return; }
+    if (folderId) {
+      keepOpen = true;
+      const r = await orgPost('/api/boards/create', { name: v, folderId });
+      keepOpen = false;
+      if (!r) { input.style.borderColor = '#c33'; input.focus(); return; }
+      done();
+      openBoard(r.board);
+      return;
+    }
     openBoard(v);
   };
   input.onblur = () => setTimeout(done, 150);
   input.focus();
 }
-$('#sbNewBoard').onclick = newBoardField;
+
+function newFolderField(parentId = null) {
+  if (boardSearch) { boardSearch = ''; $('#sbBoardFilter').value = ''; }
+  if (parentId) expandFolderAncestors(parentId);
+  renderSidebarBoards();
+  const list = $('#sbBoards');
+  const existing = list.querySelector('.newfolder');
+  if (existing) return existing.querySelector('input').focus();
+  const li = document.createElement('li');
+  li.className = 'newfolder';
+  const depth = parentId ? folderPathNames(parentId).length : 0;
+  li.style.setProperty('--depth', String(depth));
+  li.innerHTML = `${FOLDER_CLOSED_SVG}<input class="sb-filter" placeholder="Folder name" maxlength="64" spellcheck="false" autocomplete="off" style="flex:1;margin:0">`;
+  const anchor = parentId ? list.querySelector(`li[data-folder="${CSS.escape(parentId)}"]`) : null;
+  if (anchor) anchor.after(li);
+  else list.prepend(li);
+  const input = li.querySelector('input');
+  let keepOpen = false;
+  const done = () => {
+    if (keepOpen || !li.isConnected) return;
+    li.remove();
+    if (pendingBoardsRender) renderSidebarBoards();
+  };
+  input.onkeydown = async (e) => {
+    if (e.key === 'Escape') { keepOpen = false; return done(); }
+    if (e.key !== 'Enter') return;
+    const v = input.value.replace(/[\r\n\0]/g, '').replace(/\s+/g, ' ').trim();
+    if (!v || v.length > 64) { input.style.borderColor = '#c33'; toast('Folder name must be 1–64 characters'); return; }
+    keepOpen = true;
+    const r = await orgPost('/api/boards/folders', { name: v, parentId: parentId || null });
+    keepOpen = false;
+    if (!r) { input.style.borderColor = '#c33'; input.focus(); return; }
+    done();
+  };
+  input.onblur = () => setTimeout(done, 150);
+  input.focus();
+}
+
+$('#sbNewBoard').onclick = () => newBoardField(null);
+$('#sbNewFolder').onclick = () => newFolderField(null);
+
+// Drag-and-drop for boards and folders
+let boardDrag = null;
+function clearBoardDropMarks() {
+  for (const el of document.querySelectorAll('[data-pane="boards"] .drop-over')) el.classList.remove('drop-over');
+}
+function canDropOrg(drag, targetFolderId) {
+  if (!drag) return false;
+  const dest = targetFolderId || null;
+  if (drag.type === 'board') return boardFolderOf(drag.name) !== dest;
+  if (drag.type === 'folder') {
+    const f = folderById(drag.id);
+    if (!f || (f.parentId || null) === dest) return false;
+    if (dest && folderDescendantIds(drag.id).has(dest)) return false;
+    return true;
+  }
+  return false;
+}
+function dropTargetFolderOf(el) {
+  if (!el) return { valid: false, folderId: null, mark: null };
+  const rootDrop = el.closest('#sbRootDrop');
+  if (rootDrop) return { valid: true, folderId: null, mark: rootDrop };
+  const folderLi = el.closest('li[data-folder]');
+  if (folderLi) return { valid: true, folderId: folderLi.dataset.folder, mark: folderLi };
+  const emptyLi = el.closest('li[data-empty-folder]');
+  if (emptyLi) {
+    const fid = emptyLi.dataset.emptyFolder;
+    return { valid: true, folderId: fid, mark: $(`#sbBoards li[data-folder="${CSS.escape(fid)}"]`) || emptyLi };
+  }
+  const boardLi = el.closest('#sbBoards li[data-board]');
+  if (boardLi) {
+    const fid = boardFolderOf(boardLi.dataset.board);
+    const mark = fid ? $(`#sbBoards li[data-folder="${CSS.escape(fid)}"]`) : $('#sbRootDrop');
+    return { valid: true, folderId: fid, mark };
+  }
+  if (el.closest('#sbBoards')) return { valid: true, folderId: null, mark: $('#sbRootDrop') };
+  return { valid: false, folderId: null, mark: null };
+}
+{
+  const pane = $('[data-pane="boards"]');
+  pane?.addEventListener('dragstart', (e) => {
+    const folderLi = e.target.closest('li[data-folder]');
+    const boardLi = e.target.closest('li[data-board]');
+    if (folderLi) {
+      boardDrag = { type: 'folder', id: folderLi.dataset.folder };
+      folderLi.classList.add('dragging');
+    } else if (boardLi) {
+      boardDrag = { type: 'board', name: boardLi.dataset.board };
+      boardLi.classList.add('dragging');
+    } else return;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('application/x-jdraw-org', JSON.stringify(boardDrag)); } catch {}
+    const isNested = boardDrag.type === 'board' ? !!boardFolderOf(boardDrag.name) : !!folderById(boardDrag.id)?.parentId;
+    if (isNested) $('#sbRootDrop').hidden = false;
+  });
+  pane?.addEventListener('dragover', (e) => {
+    if (!boardDrag) return;
+    const target = dropTargetFolderOf(e.target);
+    clearBoardDropMarks();
+    if (!target.valid || !canDropOrg(boardDrag, target.folderId)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (target.mark && !target.mark.hidden) target.mark.classList.add('drop-over');
+  });
+  pane?.addEventListener('dragleave', (e) => {
+    if (!pane.contains(e.relatedTarget)) clearBoardDropMarks();
+  });
+  pane?.addEventListener('drop', async (e) => {
+    let drag = boardDrag;
+    if (!drag) {
+      try { drag = JSON.parse(e.dataTransfer.getData('application/x-jdraw-org') || 'null'); } catch {}
+    }
+    const target = dropTargetFolderOf(e.target);
+    clearBoardDropMarks();
+    $('#sbRootDrop').hidden = true;
+    boardDrag = null;
+    if (!drag || !target.valid || !canDropOrg(drag, target.folderId)) return;
+    e.preventDefault();
+    if (drag.type === 'board') await moveBoardToFolder(drag.name, target.folderId);
+    else if (drag.type === 'folder') await moveFolderTo(drag.id, target.folderId);
+  });
+  pane?.addEventListener('dragend', () => {
+    boardDrag = null;
+    clearBoardDropMarks();
+    $('#sbRootDrop').hidden = true;
+    for (const el of pane.querySelectorAll('.dragging')) el.classList.remove('dragging');
+  });
+}
 
 const TYPE_ICON = {
   note: '<path d="M4 4h16v10l-6 6H4z M14 20v-6h6"/>',
@@ -3857,9 +4362,115 @@ function confirmAction({ title, body, okLabel = 'Confirm', danger = true }) {
   });
 }
 
-async function createNewBoardPrompt() {
-  const name = await promptBoardName({ title: 'New board', desc: 'Use letters, numbers, - and _.', okLabel: 'Create', disallow: S.boards || [] });
-  if (name) openBoard(name);
+function promptFolderName({ title, desc = '', initial = '', okLabel = 'Save', disallow = [] }) {
+  return new Promise((resolve) => {
+    const dlg = $('#boardPromptDialog'), form = $('#boardPromptForm'), input = $('#boardPromptInput'), err = $('#boardPromptErr');
+    $('#boardPromptTitle').textContent = title;
+    $('#boardPromptDesc').textContent = desc;
+    $('#boardPromptDesc').hidden = !desc;
+    $('#boardPromptOk').textContent = okLabel;
+    input.value = initial;
+    err.hidden = true;
+    const lowerDisallow = new Set(disallow.map((s) => s.toLowerCase()));
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      form.removeEventListener('submit', onSubmit);
+      $('#boardPromptCancel').removeEventListener('click', onCancel);
+      dlg.removeEventListener('close', onClose);
+      resolve(val);
+    };
+    const onCancel = () => { dlg.close('cancel'); finish(null); };
+    const onClose = () => finish(null);
+    const onSubmit = (e) => {
+      e.preventDefault();
+      const v = input.value.replace(/[\r\n\0]/g, '').replace(/\s+/g, ' ').trim();
+      if (!v || v.length > 64) {
+        err.textContent = 'Folder name must be 1–64 characters.';
+        err.hidden = false; input.focus(); return;
+      }
+      if (lowerDisallow.has(v.toLowerCase())) {
+        err.textContent = `Folder "${v}" already exists here.`;
+        err.hidden = false; input.focus(); return;
+      }
+      dlg.close('ok');
+      finish(v);
+    };
+    form.addEventListener('submit', onSubmit);
+    $('#boardPromptCancel').addEventListener('click', onCancel);
+    dlg.addEventListener('close', onClose);
+    dlg.showModal();
+    input.focus();
+    input.select();
+  });
+}
+
+async function createNewBoardPrompt(folderId = null) {
+  const f = folderId ? folderById(folderId) : null;
+  const name = await promptBoardName({
+    title: f ? `New board in "${f.name}"` : 'New board',
+    desc: 'Use letters, numbers, - and _.',
+    okLabel: 'Create',
+    disallow: S.boards || [],
+  });
+  if (!name) return;
+  if (folderId) {
+    const r = await orgPost('/api/boards/create', { name, folderId });
+    if (r) openBoard(r.board);
+    return;
+  }
+  openBoard(name);
+}
+
+async function createFolderPrompt(parentId = null) {
+  const parent = parentId ? folderById(parentId) : null;
+  const siblings = orgFolders().filter((f) => (f.parentId || null) === (parentId || null)).map((f) => f.name);
+  const name = await promptFolderName({
+    title: parent ? `New subfolder in "${parent.name}"` : 'New folder',
+    desc: 'Group related boards together.',
+    okLabel: 'Create',
+    disallow: siblings,
+  });
+  if (!name) return null;
+  const r = await orgPost('/api/boards/folders', { name, parentId: parentId || null });
+  if (r && parentId) { expandFolderAncestors(parentId); renderSidebarBoards(); }
+  return r?.folder || null;
+}
+
+async function renameFolderFlow(id) {
+  const f = folderById(id);
+  if (!f) return;
+  const siblings = orgFolders().filter((x) => x.id !== id && (x.parentId || null) === (f.parentId || null)).map((x) => x.name);
+  const next = await promptFolderName({
+    title: 'Rename folder',
+    desc: `Rename "${f.name}" to:`,
+    initial: f.name,
+    okLabel: 'Rename',
+    disallow: siblings,
+  });
+  if (!next || next === f.name) return;
+  const r = await orgPost('/api/boards/folders/rename', { id, name: next });
+  if (r) toast(`Renamed folder to "${r.folder.name}"`);
+}
+
+async function deleteFolderFlow(id) {
+  const f = folderById(id);
+  if (!f) return;
+  const parent = f.parentId ? folderById(f.parentId) : null;
+  const destLabel = parent ? `"${parent.name}"` : 'the top level';
+  const ok = await confirmAction({
+    title: `Delete folder "${f.name}"?`,
+    body: `Any boards or subfolders inside will be moved to ${destLabel}. No boards will be deleted.`,
+    okLabel: 'Delete folder',
+  });
+  if (!ok) return;
+  const r = await orgPost('/api/boards/folders/delete', { id });
+  if (r) {
+    collapsedFolders.delete(id);
+    saveCollapsedFolders();
+    toast(`Deleted folder "${f.name}"`);
+  }
 }
 
 async function renameBoardFlow(name) {
@@ -3880,7 +4491,7 @@ async function renameBoardFlow(name) {
     if (v !== null) { localStorage.setItem(`${prefix}${next}`, v); localStorage.removeItem(`${prefix}${name}`); }
   }
   if (name === BOARD) return openBoard(r.board);
-  renderBoards(r.boards);
+  renderBoards(r.boards, r.org);
   toast(`Renamed "${name}" to "${r.board}"`);
 }
 
@@ -3889,7 +4500,7 @@ async function duplicateBoardFlow(name) {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from: name }),
   }).then((x) => x.json()).catch((e) => ({ error: e.message }));
   if (r.error) return toast(r.error);
-  renderBoards(r.boards);
+  renderBoards(r.boards, r.org);
   toast(`Duplicated as "${r.board}"`, () => openBoard(r.board));
 }
 
@@ -3976,7 +4587,7 @@ async function deleteBoardFlow(name) {
     location.search = `?board=${encodeURIComponent(r.next || 'main')}`;
     return;
   }
-  renderBoards(r.boards);
+  renderBoards(r.boards, r.org);
   toast(`Deleted "${name}"`);
 }
 
@@ -4024,6 +4635,11 @@ const CTX_ICON = {
   open: '<path d="M14 5h5v5M19 5l-9 9M10 7H6a2 2 0 00-2 2v9a2 2 0 002 2h9a2 2 0 002-2v-4"/>',
   import: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
   export: '<path d="M12 15V3m-4 4 4-4 4 4M4 16v4h16v-4"/>',
+  folder: '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/>',
+  folderPlus: '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/><path d="M12 11v6M9 14h6"/>',
+  pin: '<path d="M12 17v5M9 4h6l-1 5 3 3v1H7v-1l3-3-1-5z"/>',
+  sort: '<path d="M4 7h11M4 12h8M4 17h5M17 7v10m0 0l-3-3m3 3l3-3"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
 };
 
 const ctxMenu = $('#ctxMenu'), ctxSubmenu = $('#ctxSubmenu');
@@ -4353,22 +4969,81 @@ stage.addEventListener('contextmenu', (e) => {
   openCtxMenu(e.clientX, e.clientY, canvasMenuItems(w));
 });
 
+function moveDestinationItems(currentFolderId, excludeIds, onPick, allowCreate = true) {
+  const flat = folderTreeFlat().filter(({ folder }) => !excludeIds.has(folder.id));
+  return [
+    {
+      id: 'move-root',
+      label: 'Top level',
+      icon: CTX_ICON.board,
+      check: !currentFolderId,
+      disabled: !currentFolderId,
+      action: () => onPick(null),
+    },
+    ...(flat.length ? [{ sep: true }] : []),
+    ...flat.map(({ folder, depth }) => ({
+      id: `move-folder-${folder.id}`,
+      label: `${depth ? `${'  '.repeat(depth)}↳ ` : ''}${folder.name}`,
+      icon: CTX_ICON.folder,
+      check: currentFolderId === folder.id,
+      disabled: currentFolderId === folder.id,
+      action: () => onPick(folder.id),
+    })),
+    ...(allowCreate ? [
+      { sep: true },
+      {
+        id: 'move-new-folder',
+        label: 'New folder…',
+        icon: CTX_ICON.folderPlus,
+        action: async () => {
+          const created = await createFolderPrompt(null);
+          if (created) await onPick(created.id);
+        },
+      },
+    ] : []),
+  ];
+}
+
 const boardsPane = $('[data-pane="boards"]');
 boardsPane?.addEventListener('contextmenu', (e) => {
   if (e.target.closest('input, textarea')) return;
   e.preventDefault();
+  const folderLi = e.target.closest('li[data-folder]');
+  if (folderLi) {
+    const id = folderLi.dataset.folder;
+    const f = folderById(id);
+    if (!f) return;
+    openCtxMenu(e.clientX, e.clientY, [
+      { head: f.name },
+      { id: 'folder-new-board', label: 'New board here…', icon: CTX_ICON.plus, action: () => createNewBoardPrompt(id) },
+      { id: 'folder-new-sub', label: 'New subfolder…', icon: CTX_ICON.folderPlus, action: () => createFolderPrompt(id) },
+      { id: 'folder-rename', label: 'Rename folder…', icon: CTX_ICON.edit, action: () => renameFolderFlow(id) },
+      { id: 'folder-move', label: 'Move folder', icon: CTX_ICON.folder, submenu: moveDestinationItems(f.parentId || null, folderDescendantIds(id), (dest) => moveFolderTo(id, dest), false) },
+      { sep: true },
+      { id: 'folder-delete', label: 'Delete folder…', icon: CTX_ICON.trash, danger: true, action: () => deleteFolderFlow(id) },
+    ]);
+    return;
+  }
   const li = e.target.closest('li[data-board]');
   if (!li) {
     openCtxMenu(e.clientX, e.clientY, [
-      { id: 'board-new', label: 'New board…', icon: CTX_ICON.plus, action: createNewBoardPrompt },
+      { id: 'board-new', label: 'New board…', icon: CTX_ICON.plus, action: () => createNewBoardPrompt(null) },
+      { id: 'folder-new', label: 'New folder…', icon: CTX_ICON.folderPlus, action: () => createFolderPrompt(null) },
       { id: 'board-import', label: 'Import board…', icon: CTX_ICON.import, action: chooseBoardFile },
+      { sep: true },
+      { id: 'board-sort-alpha', label: 'Sort: Name (A–Z)', icon: CTX_ICON.sort, check: boardSort === 'alpha', action: () => setBoardSort('alpha') },
+      { id: 'board-sort-recent', label: 'Sort: Recently edited', icon: CTX_ICON.clock, check: boardSort === 'recent', action: () => setBoardSort('recent') },
     ]);
     return;
   }
   const name = li.dataset.board;
+  const pinned = isBoardPinned(name);
   const items = [
     { head: name },
     ...(name !== BOARD ? [{ id: 'board-open', label: 'Open board', icon: CTX_ICON.open, action: () => openBoard(name) }] : []),
+    { id: 'board-pin', label: pinned ? 'Unpin board' : 'Pin board', icon: CTX_ICON.pin, action: () => togglePinBoard(name) },
+    { id: 'board-move', label: 'Move to folder', icon: CTX_ICON.folder, submenu: moveDestinationItems(boardFolderOf(name), new Set(), (fid) => moveBoardToFolder(name, fid), true) },
+    { sep: true },
     ...boardSubmenuItems(name),
   ];
   openCtxMenu(e.clientX, e.clientY, items);
