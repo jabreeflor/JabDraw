@@ -1315,3 +1315,46 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 .settings-foot form button.primary {
   background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600;
 }
+
+/* ---- sandboxes: a frame owned by an agent session ---- */
+.el-frame.sandbox { --sb: #2f6beb; border-radius: 22px; background: color-mix(in srgb, var(--frame) 88%, transparent); box-shadow: none; outline: calc(2.5px / var(--z)) dashed var(--sb); outline-offset: 0; }
+.el-frame.sandbox[data-sb="need"], .sbcover[data-sb="need"], #sbbar[data-sb="need"] { --sb: #e07b00; }
+.el-frame.sandbox[data-sb="ok"], .sbcover[data-sb="ok"], #sbbar[data-sb="ok"] { --sb: #2e9d4c; }
+.el-frame.sandbox[data-sb="bad"], .sbcover[data-sb="bad"], #sbbar[data-sb="bad"] { --sb: #d93b3b; }
+.el-frame.sandbox[data-sb="idle"], .sbcover[data-sb="idle"], #sbbar[data-sb="idle"] { --sb: #8a867e; }
+.sbcover, #sbbar { --sb: #2f6beb; }
+.el-frame.sandbox.sbx-open { outline-style: solid; background: var(--frame); box-shadow: 0 12px 50px rgba(0,0,0,.08); }
+.el-frame.sandbox > .label { color: var(--ink); font-weight: 600; padding-left: 1.3em; }
+.el-frame.sandbox > .label::before { content: ''; position: absolute; left: 0; top: 50%; width: .85em; height: .85em; transform: translateY(-50%); background: currentColor; opacity: .55;
+  -webkit-mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V5a3 3 0 016 0v2" stroke="black" stroke-width="1.8" fill="none"/></svg>') center / contain no-repeat;
+          mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V5a3 3 0 016 0v2" stroke="black" stroke-width="1.8" fill="none"/></svg>') center / contain no-repeat; }
+.sbmeta { position: absolute; right: 0; bottom: 100%; margin-bottom: 6px; display: flex; align-items: center; gap: .35em; font-size: calc(13px / var(--z)); white-space: nowrap; pointer-events: none; }
+.sbmeta .sbx-av, #sbbar .sbx-av { width: 1.5em; height: 1.5em; }
+.sbmeta .sbx-state { color: var(--sb); font-weight: 600; margin-left: .3em; }
+/* What's inside a sandbox you haven't stepped into is a faint preview behind its summary card. */
+.el.sbx-veiled { opacity: .22; filter: blur(1.5px) grayscale(.6); pointer-events: none; }
+.el.sbx-veiled .badge, .el.sbx-veiled .taskpill { display: none; }
+/* Stepped into a sandbox: the rest of the board fades back. */
+.el.sbx-out { opacity: .14; filter: grayscale(1); pointer-events: none; transition: opacity .3s, filter .3s; }
+.sbcover { position: absolute; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.sbcover.sbx-out { opacity: .14; filter: grayscale(1); }
+.sbcard { pointer-events: auto; cursor: pointer; text-transform: none; font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "Inter", sans-serif); width: min(78%, 26em); background: var(--panel, #fff); color: var(--ink); border-radius: .9em; padding: 1.1em 1.3em; text-align: center;
+  box-shadow: 0 0 0 1px var(--line), 0 .5em 2em rgba(0,0,0,.08); display: flex; flex-direction: column; align-items: center; gap: .55em; }
+.sbcard:hover { box-shadow: 0 0 0 2px var(--sb), 0 .5em 2em rgba(0,0,0,.1); }
+.sbx-title { font-size: 1.35em; font-weight: 700; line-height: 1.15; letter-spacing: -.01em; }
+.sbx-row { display: flex; align-items: center; gap: .3em; }
+.sbcard .sbx-av { width: 1.6em; height: 1.6em; }
+.sbx-pill { margin-left: .4em; padding: .15em .7em; border-radius: 99px; background: var(--sb); color: #fff; font-weight: 600; font-size: .8em; }
+.sbx-who { color: var(--muted); font-size: .75em; }
+.sbx-last { font-size: .8em; color: var(--ink); opacity: .8; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.sbx-enter { font: inherit; font-size: .85em; font-weight: 600; margin-top: .2em; padding: .45em 1.2em; border-radius: 99px; border: 0; background: var(--ink); color: var(--bg); cursor: pointer; }
+#sbbar { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-radius: 12px;
+  background: var(--panel, #fff); box-shadow: 0 0 0 1px var(--line), 0 6px 24px rgba(0,0,0,.1), inset 0 -2px 0 var(--sb); font-size: 13px; white-space: nowrap; }
+#sbbar .sep { color: var(--muted); }
+#sbbar .sbx-crumb { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+#sbbar .sbx-crumb:hover { color: var(--ink); background: var(--line); }
+#sbbar .sbx-members { display: flex; gap: 2px; margin-left: 6px; }
+#sbbar .sbx-note { color: var(--muted); font-size: 12px; }
+#sbbar .sbx-out-btn { font: inherit; border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+#sbbar kbd { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); margin-left: 4px; }
+.el-frame.sandbox > .badge { display: none; }
