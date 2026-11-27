@@ -1,6 +1,12 @@
 // jdraw client: an infinite, DOM-rendered canvas synced with the server.
 // Every local change is an op batch (add/update/delete) sent to /api/ops; the
 // server broadcasts everyone's ops (yours in other tabs, and agents') over SSE.
+import {
+  DRAW_SIZE_KEYS,
+  isHighlight, drawSizeKeyOf, strokeSizeOf, drawDashOf, drawFillOf, drawOpacityOf,
+  drawBounds, isClosedStroke, buildDrawRenderData, simplifyPoints, makeStraightPoints,
+  scaleDrawPoints, segmentToSegmentDist, drawIntersectsSegment, rectIntersectsSegment,
+} from './draw.js';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('#lines'), overlay = $('#overlay'), commentsLayer = $('#commentsLayer');
@@ -11,6 +17,8 @@ const CLIENT_ID = Math.random().toString(36).slice(2);
 
 const FILL = { yellow: '#ffe58f', orange: '#ffc89a', pink: '#ffb8d2', red: '#ff9b9b', purple: '#d5c4ff', blue: '#b5d3ff', teal: '#a6e6e0', green: '#bdebb0', gray: '#e3e1dc', white: '#ffffff', black: '#1d1c1a' };
 const INK = { yellow: '#c28a00', orange: '#ea7a1f', pink: '#e0457b', red: '#d93b3b', purple: '#7c4ddb', blue: '#2f6beb', teal: '#13a39a', green: '#2e9d4c', gray: '#8a867e', white: '#ffffff', black: '#1d1c1a' };
+const HIGHLIGHT_INK = { yellow: '#ffd43b', orange: '#ffa94d', pink: '#f783ac', red: '#ff6b6b', purple: '#b197fc', blue: '#74c0fc', teal: '#63e6be', green: '#8ce99a', gray: '#adb5bd', white: '#ffffff', black: '#5c5a55' };
+const DRAW_COLORS = ['black', 'gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'white'];
 // Per-element typeface, like tldraw: missing or unknown means the hand-drawn one.
 const FONTS = ['draw', 'sans', 'serif', 'mono'];
 const fontOf = (el) => (FONTS.includes(el?.font) ? el.font : 'draw');
@@ -18,6 +26,15 @@ const TEXT_TYPES = new Set(['note', 'text', 'rect', 'ellipse', 'frame', 'arrow']
 const SWATCHES = ['yellow', 'orange', 'pink', 'purple', 'blue', 'teal', 'green', 'gray', 'white', 'black'];
 const fill = (c, d) => FILL[c] || c || d;
 const ink = (c, d = 'var(--ink)') => INK[c] || c || d;
+const drawColor = (c, highlight = false) => {
+  if (highlight) return HIGHLIGHT_INK[c] || INK[c] || c || HIGHLIGHT_INK.yellow;
+  if (!c || c === 'black') return 'var(--ink)';
+  return INK[c] || c;
+};
+const drawFillTint = (c) => {
+  if (!c || c === 'black') return 'var(--ink)';
+  return FILL[c] || INK[c] || c;
+};
 const AGENT_COLORS = { you: '#3b6cf6', claude: '#d97757', codex: '#10a37f', pi: '#4d9abf', opencode: '#6b7280', agy: '#a142f4' };
 const AGENT_ALIASES = { agy: 'antigravity' };
 const MENTION_RE = /(^|\s)@([a-z0-9][\w-]*)/gi;
@@ -94,6 +111,19 @@ const S = {
   defaultAccess: 'full',
   clipboard: null,
   commentPop: null, // { id, agent }
+  drawStyle: (() => {
+    const def = {
+      pen: { color: 'black', size: 'm', dash: 'draw', fill: 'none', opacity: 1 },
+      highlight: { color: 'yellow', size: 'm', opacity: 0.42 },
+    };
+    try {
+      const saved = JSON.parse(localStorage.getItem('jdraw:drawstyle') || 'null');
+      if (saved) return { pen: { ...def.pen, ...saved.pen }, highlight: { ...def.highlight, ...saved.highlight } };
+    } catch {}
+    return def;
+  })(),
+  lastDrawPoint: null,
+  lastDrawTool: null,
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -174,8 +204,7 @@ function arrowPoints(el) {
 }
 function rectOf(el) {
   if (el.type === 'draw') {
-    const xs = el.points.map((p) => p[0]), ys = el.points.map((p) => p[1]);
-    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    return drawBounds(el.points);
   }
   if (el.type === 'arrow') {
     const pts = arrowPoints(el); if (!pts) return null;
@@ -227,9 +256,20 @@ function paintMinimapBase(m) {
   for (const e of els) {
     ctx.globalAlpha = 1;
     if (e.type === 'arrow' || e.type === 'draw') {
-      const pts = e.type === 'draw' ? e.points.map(([x, y]) => ({ x, y })) : arrowPoints(e); if (!pts) continue;
+      const pts = e.type === 'draw' ? e.points.map(([x, y]) => ({ x, y })) : arrowPoints(e); if (!pts?.length) continue;
       ctx.beginPath(); pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](m.x(p.x), m.y(p.y)));
-      ctx.globalAlpha = 0.35; ctx.strokeStyle = inkC; ctx.lineWidth = 1; ctx.stroke();
+      if (e.type === 'draw') {
+        const hl = isHighlight(e);
+        const col = hl ? (HIGHLIGHT_INK[e.color] || INK[e.color] || e.color || HIGHLIGHT_INK.yellow) : (e.color && e.color !== 'black' ? ink(e.color, inkC) : inkC);
+        ctx.globalAlpha = Math.max(0.3, drawOpacityOf(e) * (hl ? 0.7 : 0.85));
+        ctx.strokeStyle = col;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.max(1, strokeSizeOf(e) * m.k);
+      } else {
+        ctx.globalAlpha = 0.35; ctx.strokeStyle = inkC; ctx.lineWidth = 1;
+      }
+      ctx.stroke();
       continue;
     }
     const x = m.x(e.x), y = m.y(e.y), w = Math.max(2, e.w * m.k), h = Math.max(2, e.h * m.k);
@@ -413,32 +453,76 @@ function svg(tag, attrs) {
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
   return e;
 }
+function populateDrawGroup(g, el) {
+  g.replaceChildren();
+  const data = buildDrawRenderData(el);
+  const col = drawColor(el.color, data.isHighlight);
+  g.classList.toggle('sel', S.selection.has(el.id));
+  g.classList.toggle('is-highlight', data.isHighlight);
+  g.dataset.brush = data.isHighlight ? 'highlight' : 'draw';
+  g.dataset.dash = drawDashOf(el);
+  g.dataset.size = drawSizeKeyOf(el);
+  g.dataset.fill = data.fillMode;
+  if (data.opacity < 1) g.setAttribute('opacity', String(data.opacity));
+  else g.removeAttribute('opacity');
+
+  if (data.fillPath) {
+    const fillColor = data.fillMode === 'semi' ? drawFillTint(el.color) : col;
+    const fillOpacity = data.fillMode === 'semi' ? (el.color === 'black' || !el.color ? 0.14 : 0.45) : 0.85;
+    g.append(svg('path', { d: data.fillPath, class: 'draw-fill', fill: fillColor, 'fill-opacity': String(fillOpacity) }));
+  }
+
+  g.append(svg('path', {
+    d: data.hitPath,
+    class: 'hit',
+    'stroke-width': String(Math.max(14, data.strokeWidth + 10)),
+  }));
+
+  if (data.isOutlineFill) {
+    g.append(svg('path', { d: data.strokePath, class: 'vis vis-outline', fill: col }));
+  } else {
+    const attrs = { d: data.strokePath, class: 'vis', stroke: col, 'stroke-width': String(data.strokeWidth) };
+    if (data.dashArray) attrs['stroke-dasharray'] = data.dashArray;
+    g.append(svg('path', attrs));
+  }
+}
+function updateLiveDrawNode(el) {
+  let g = lines.querySelector(`g[data-id="${CSS.escape(el.id)}"]`);
+  const trail = $('#eraserTrail');
+  if (!g) {
+    g = svg('g', { 'data-id': el.id });
+    if (trail) lines.insertBefore(g, trail);
+    else lines.append(g);
+  }
+  populateDrawGroup(g, el);
+}
 function renderLines() {
   for (const g of [...lines.querySelectorAll('g[data-id]')]) g.remove();
+  const trail = $('#eraserTrail');
   const items = [...S.elements.values()].filter((e) => e.type === 'arrow' || e.type === 'draw').sort((a, b) => (a.z || 0) - (b.z || 0));
   for (const el of items) {
     const g = svg('g', { 'data-id': el.id, class: S.selection.has(el.id) ? 'sel' : '' });
-    let d;
     if (el.type === 'draw') {
-      d = el.points.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ');
+      populateDrawGroup(g, el);
     } else {
       const pts = arrowPoints(el); if (!pts) continue;
-      d = `M${pts[0].x},${pts[0].y} L${pts[1].x},${pts[1].y}`;
+      const d = `M${pts[0].x},${pts[0].y} L${pts[1].x},${pts[1].y}`;
+      const color = ink(el.color);
+      g.append(svg('path', { d, class: 'hit' }));
+      const vis = svg('path', { d, class: 'vis', stroke: color, 'stroke-width': el.strokeWidth || 2 });
+      vis.setAttribute('marker-end', 'url(#head)');
+      if (el.dashed) vis.setAttribute('stroke-dasharray', '6 6');
+      g.append(vis);
+      if (el.text) {
+        const [a, b] = pts;
+        const t = svg('text', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, 'text-anchor': 'middle', 'data-font': fontOf(el) });
+        if (fontOf(el) !== 'draw') t.style.fontFamily = `var(--font-${fontOf(el)})`;
+        t.textContent = el.text;
+        g.append(t);
+      }
     }
-    const color = ink(el.color);
-    g.append(svg('path', { d, class: 'hit' }));
-    const vis = svg('path', { d, class: 'vis', stroke: color, 'stroke-width': el.strokeWidth || (el.type === 'draw' ? 3 : 2) });
-    if (el.type === 'arrow') vis.setAttribute('marker-end', 'url(#head)');
-    if (el.dashed) vis.setAttribute('stroke-dasharray', '6 6');
-    g.append(vis);
-    if (el.type === 'arrow' && el.text) {
-      const [a, b] = arrowPoints(el);
-      const t = svg('text', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, 'text-anchor': 'middle', 'data-font': fontOf(el) });
-      if (fontOf(el) !== 'draw') t.style.fontFamily = `var(--font-${fontOf(el)})`;
-      t.textContent = el.text;
-      g.append(t);
-    }
-    lines.append(g);
+    if (trail) lines.insertBefore(g, trail);
+    else lines.append(g);
   }
 }
 
@@ -451,11 +535,12 @@ function renderSelection() {
   for (const el of sel) {
     if (el.type === 'arrow') continue;
     const r = rectOf(el); if (!r) continue;
+    const pad = el.type === 'draw' ? Math.max(r.w < 12 || r.h < 12 ? 8 : 0, Math.ceil(strokeSizeOf(el) / 2)) : 0;
     const box = document.createElement('div');
     box.className = 'selbox';
-    Object.assign(box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+    Object.assign(box.style, { left: `${r.x - pad}px`, top: `${r.y - pad}px`, width: `${r.w + pad * 2}px`, height: `${r.h + pad * 2}px` });
     overlay.append(box);
-    if (sel.length === 1 && el.type !== 'draw' && !S.drag) {
+    if (sel.length === 1 && !S.drag) {
       for (const h of ['nw', 'ne', 'sw', 'se']) {
         const d = document.createElement('div');
         d.className = `handle ${h}`; d.dataset.handle = h;
@@ -472,6 +557,7 @@ function renderSelection() {
   $('#fontpick').hidden = $('.ctxbar .fontsep').hidden = !texty.length;
   const fonts = new Set(texty.map(fontOf));
   for (const b of $('#fontpick').children) b.setAttribute('aria-pressed', String(fonts.size === 1 && fonts.has(b.dataset.font)));
+  if (typeof renderDrawPanel === 'function') renderDrawPanel();
   if (typeof renderChatAttached === 'function') renderChatAttached();
 }
 
@@ -533,6 +619,7 @@ function commit(redo, undo) {
 function undoRedo(isRedo) {
   const entry = (isRedo ? S.redo : S.undo).pop();
   if (!entry) return;
+  S.lastDrawPoint = null;
   const ops = isRedo ? entry.redo : entry.undo;
   // Skip ops that no longer apply (e.g. an agent deleted the element meanwhile).
   const valid = ops.filter((o) => (o.op === 'add' ? !S.elements.has(o.element.id) : S.elements.has(o.id)));
@@ -1287,12 +1374,140 @@ function toast(msg, onClick) {
 }
 
 function setTool(t) {
+  if (S.tool !== t) { S.lastDrawPoint = null; S.lastDrawTool = null; }
   S.tool = t;
   for (const b of document.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === t);
   stage.className = `tool-${t}`;
+  if (typeof renderDrawPanel === 'function') renderDrawPanel();
   if (typeof updatePassive === 'function') updatePassive();
 }
 for (const b of document.querySelectorAll('[data-tool]')) b.onclick = () => setTool(b.dataset.tool);
+
+// ---- tldraw-style floating Draw style panel ----
+function saveDrawStyle() {
+  try { localStorage.setItem('jdraw:drawstyle', JSON.stringify(S.drawStyle)); } catch {}
+}
+function selectedDrawEls() {
+  return [...S.selection].map((id) => S.elements.get(id)).filter((el) => el?.type === 'draw');
+}
+const dpColors = $('#dpColors');
+for (const c of DRAW_COLORS) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'dp-color';
+  b.dataset.drawColor = c;
+  b.title = c;
+  b.setAttribute('aria-label', c);
+  b.style.background = c === 'black' ? 'var(--ink)' : (c === 'white' ? '#ffffff' : INK[c]);
+  dpColors.append(b);
+}
+function renderDrawPanel() {
+  const panel = $('#drawPanel');
+  if (!panel) return;
+  const activeBrush = S.tool === 'pen' ? 'pen' : S.tool === 'highlight' ? 'highlight' : null;
+  const selDraws = selectedDrawEls();
+  const show = !S.editing && (!!activeBrush || (selDraws.length > 0 && !S.drag));
+  panel.hidden = !show;
+  if (!show) return;
+  panel.classList.toggle('drawing-now', S.drag?.kind === 'pen');
+
+  const isSelMode = !activeBrush && selDraws.length > 0;
+  const allHighlight = activeBrush === 'highlight' || (isSelMode && selDraws.every(isHighlight));
+  $('#dpTitle').textContent = activeBrush === 'highlight' ? 'Highlight' : activeBrush === 'pen' ? 'Draw' : (allHighlight ? 'Highlight' : 'Drawing');
+  $('#dpHint').textContent = activeBrush ? 'Shift = line' : `${selDraws.length} selected`;
+
+  panel.querySelector('[data-dp-sec="fill"]').hidden = allHighlight;
+  panel.querySelector('[data-dp-sec="dash"]').hidden = allHighlight;
+
+  // Determine displayed values (either active brush state or agreed selection values)
+  const style = activeBrush ? S.drawStyle[activeBrush] : null;
+  const colors = isSelMode ? new Set(selDraws.map((e) => e.color || 'black')) : new Set([style.color]);
+  const sizes = isSelMode ? new Set(selDraws.map(drawSizeKeyOf)) : new Set([style.size]);
+  const dashes = isSelMode ? new Set(selDraws.map(drawDashOf)) : new Set([style.dash || 'draw']);
+  const fills = isSelMode ? new Set(selDraws.map(drawFillOf)) : new Set([style.fill || 'none']);
+  const opacity = isSelMode ? drawOpacityOf(selDraws[0]) : (style.opacity ?? (allHighlight ? 0.42 : 1));
+
+  for (const b of dpColors.children) {
+    const c = b.dataset.drawColor;
+    b.style.background = allHighlight
+      ? (HIGHLIGHT_INK[c] || INK[c])
+      : (c === 'black' ? 'var(--ink)' : (c === 'white' ? '#ffffff' : INK[c]));
+    b.setAttribute('aria-pressed', String(colors.size === 1 && colors.has(c)));
+  }
+  for (const b of $('#dpSize').children) b.setAttribute('aria-pressed', String(sizes.size === 1 && sizes.has(b.dataset.drawSize)));
+  for (const b of $('#dpDash').children) b.setAttribute('aria-pressed', String(dashes.size === 1 && dashes.has(b.dataset.drawDash)));
+  for (const b of $('#dpFill').children) b.setAttribute('aria-pressed', String(fills.size === 1 && fills.has(b.dataset.drawFill)));
+  const pct = Math.round(opacity * 100);
+  $('#dpOpacity').value = String(pct);
+  $('#dpOpacityVal').textContent = `${pct}%`;
+}
+function applyDrawStylePatch(patch) {
+  const mode = S.tool === 'highlight' ? 'highlight' : S.tool === 'pen' ? 'pen' : null;
+  if (mode) {
+    Object.assign(S.drawStyle[mode], patch);
+    saveDrawStyle();
+    S.lastDrawPoint = null;
+  }
+  const selIds = selectedDrawEls().map((e) => e.id);
+  if (selIds.length) {
+    updateElements(selIds, (el) => {
+      if ('color' in patch) el.color = patch.color;
+      if ('size' in patch) { el.size = patch.size; delete el.strokeWidth; }
+      if ('dash' in patch && !isHighlight(el)) {
+        el.dash = patch.dash;
+        if (patch.dash !== 'dashed') delete el.dashed;
+      }
+      if ('fill' in patch && !isHighlight(el)) {
+        el.fill = patch.fill;
+        if (patch.fill !== 'none' && el.points?.length >= 3) el.closed = true;
+        else if (patch.fill === 'none') delete el.closed;
+      }
+      if ('opacity' in patch) {
+        if (patch.opacity >= 1 && !isHighlight(el)) delete el.opacity;
+        else el.opacity = patch.opacity;
+      }
+    });
+  }
+  renderDrawPanel();
+}
+dpColors.onclick = (e) => {
+  const c = e.target.closest('[data-draw-color]')?.dataset.drawColor;
+  if (c) applyDrawStylePatch({ color: c });
+};
+$('#dpSize').onclick = (e) => {
+  const size = e.target.closest('[data-draw-size]')?.dataset.drawSize;
+  if (size) applyDrawStylePatch({ size });
+};
+$('#dpDash').onclick = (e) => {
+  const dash = e.target.closest('[data-draw-dash]')?.dataset.drawDash;
+  if (dash) applyDrawStylePatch({ dash });
+};
+$('#dpFill').onclick = (e) => {
+  const f = e.target.closest('[data-draw-fill]')?.dataset.drawFill;
+  if (f) applyDrawStylePatch({ fill: f });
+};
+let opacitySnaps = null;
+$('#dpOpacity').addEventListener('input', (e) => {
+  const op = Math.max(0.1, Math.min(1, Number(e.target.value) / 100));
+  $('#dpOpacityVal').textContent = `${Math.round(op * 100)}%`;
+  const mode = S.tool === 'highlight' ? 'highlight' : S.tool === 'pen' ? 'pen' : null;
+  if (mode) { S.drawStyle[mode].opacity = op; saveDrawStyle(); }
+  const selIds = selectedDrawEls().map((el) => el.id);
+  if (selIds.length) {
+    if (!opacitySnaps) opacitySnaps = snapshot(selIds);
+    for (const id of selIds) {
+      const el = S.elements.get(id);
+      if (!el) continue;
+      if (op >= 1 && !isHighlight(el)) delete el.opacity;
+      else el.opacity = op;
+      updateLiveDrawNode(el);
+    }
+  }
+});
+$('#dpOpacity').addEventListener('change', () => {
+  if (opacitySnaps) { commitDiffs(opacitySnaps); opacitySnaps = null; }
+});
+$('#drawPanel').addEventListener('pointerdown', (e) => e.stopPropagation());
 
 $('#zoomIn').onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, 1.25);
 $('#zoomOut').onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, 0.8);
@@ -1430,7 +1645,7 @@ function copyElements(els, dx = 24, dy = dx) {
   const copies = els.map((el) => {
     const c = { ...clone(el), id: map.get(el.id), author: 'you', editedBy: undefined, createdAt: Date.now(), z: ++z };
     delete c.editedBy;
-    if (c.type === 'draw') c.points = c.points.map(([x, y]) => [x + dx, y + dy]);
+    if (c.type === 'draw') c.points = c.points.map((p) => (p.length >= 3 ? [p[0] + dx, p[1] + dy, p[2]] : [p[0] + dx, p[1] + dy]));
     else if (c.type === 'arrow') {
       for (const k of ['from', 'to']) {
         if (c[k].id) c[k] = map.has(c[k].id) ? { id: map.get(c[k].id) } : c[k];
@@ -1457,10 +1672,46 @@ function elementAt(clientX, clientY, exclude) {
   return null;
 }
 function translate(el, snap, dx, dy) {
-  if (el.type === 'draw') el.points = snap.points.map(([x, y]) => [x + dx, y + dy]);
+  if (el.type === 'draw') el.points = snap.points.map((p) => (p.length >= 3 ? [p[0] + dx, p[1] + dy, p[2]] : [p[0] + dx, p[1] + dy]));
   else if (el.type === 'arrow') {
     for (const k of ['from', 'to']) if (!snap[k].id) el[k] = { x: snap[k].x + dx, y: snap[k].y + dy };
   } else { el.x = snap.x + dx; el.y = snap.y + dy; }
+}
+
+function setErasingVisual(id, on) {
+  const n = nodes.get(id) || lines.querySelector(`g[data-id="${CSS.escape(id)}"]`);
+  if (n) n.classList.toggle('erasing', on);
+}
+function renderEraserTrail(trail) {
+  const path = $('#eraserTrail');
+  if (!path) return;
+  if (!trail || trail.length < 2) { path.setAttribute('d', ''); return; }
+  path.setAttribute('stroke-width', String(14 / S.cam.z));
+  path.setAttribute('d', trail.map((p, i) => `${i ? 'L' : 'M'}${Math.round(p.x * 10) / 10},${Math.round(p.y * 10) / 10}`).join(' '));
+}
+function sweepEraserSegment(d, a, b) {
+  const radius = 8 / S.cam.z;
+  for (const el of S.elements.values()) {
+    if (d.marked.has(el.id)) continue;
+    let hit = false;
+    if (el.type === 'draw') {
+      hit = drawIntersectsSegment(el, a, b, radius);
+    } else if (el.type === 'arrow') {
+      const pts = arrowPoints(el);
+      if (pts) hit = segmentToSegmentDist(a, b, pts[0], pts[1]) <= radius + 4;
+    } else if (el.type === 'frame') {
+      // Only erase a frame when sweeping across its border, never when erasing sketches inside it.
+      const r = rectOf(el), edge = 10 / S.cam.z;
+      const inInner = (p) => p.x > r.x + edge && p.x < r.x + r.w - edge && p.y > r.y + edge && p.y < r.y + r.h - edge;
+      if (!(inInner(a) && inInner(b)) && rectIntersectsSegment(r, a, b, radius * 0.5)) hit = true;
+    } else {
+      hit = rectIntersectsSegment(rectOf(el), a, b, radius * 0.4);
+    }
+    if (hit) {
+      d.marked.add(el.id);
+      setErasingVisual(el.id, true);
+    }
+  }
 }
 
 stage.addEventListener('pointerdown', (e) => {
@@ -1530,16 +1781,46 @@ stage.addEventListener('pointerdown', (e) => {
     S.drag = { kind: 'arrow', id: el.id };
     return;
   }
-  if (t === 'pen') {
-    const el = newEl('draw', { points: [[w.x, w.y], [w.x, w.y]], color: 'black' });
+  if (t === 'pen' || t === 'highlight') {
+    const isHl = t === 'highlight';
+    const st = S.drawStyle[isHl ? 'highlight' : 'pen'];
+    const pVal = e.pointerType === 'pen' && e.pressure > 0 ? Math.round(e.pressure * 100) / 100 : 0.5;
+    const wx = Math.round(w.x * 10) / 10, wy = Math.round(w.y * 10) / 10;
+    const connectFrom = e.shiftKey && S.lastDrawPoint && S.lastDrawTool === t ? S.lastDrawPoint : null;
+    const startPt = connectFrom || { x: wx, y: wy };
+    const initPoints = connectFrom ? makeStraightPoints(connectFrom, { x: wx, y: wy }) : [[wx, wy, pVal]];
+    const props = {
+      points: initPoints,
+      color: st.color || (isHl ? 'yellow' : 'black'),
+      size: st.size || 'm',
+      ...(isHl ? { brush: 'highlight', opacity: st.opacity ?? 0.42 } : {
+        dash: st.dash || 'draw',
+        ...(st.fill && st.fill !== 'none' ? { fill: st.fill } : {}),
+        ...(st.opacity != null && st.opacity < 1 ? { opacity: st.opacity } : {}),
+      }),
+    };
+    const el = newEl('draw', props);
     S.elements.set(el.id, el);
-    S.drag = { kind: 'pen', id: el.id };
+    S.drag = { kind: 'pen', id: el.id, tool: t, start: startPt, straight: !!connectFrom || e.shiftKey };
+    updateLiveDrawNode(el);
+    renderDrawPanel();
+    return;
+  }
+  if (t === 'eraser') {
+    S.drag = { kind: 'eraser', prev: w, trail: [{ x: w.x, y: w.y, t: performance.now() }], marked: new Set() };
+    sweepEraserSegment(S.drag, w, w);
     return;
   }
 
   // select tool
   const hitNode = e.target.closest('.el, g[data-id]');
   let hit = hitNode && S.elements.get(hitNode.dataset.id);
+  if (!hit) {
+    const drawHits = [...S.elements.values()]
+      .filter((el) => el.type === 'draw' && drawIntersectsSegment(el, w, w, 6 / S.cam.z))
+      .sort((a, b) => (b.z || 0) - (a.z || 0));
+    if (drawHits.length) hit = drawHits[0];
+  }
   const onFrameBody = hit?.type === 'frame' && !e.target.closest('.label') && !S.selection.has(hit.id);
   if (hit && !onFrameBody) {
     if (e.shiftKey) { S.selection.has(hit.id) ? S.selection.delete(hit.id) : S.selection.add(hit.id); }
@@ -1579,12 +1860,19 @@ stage.addEventListener('pointermove', (e) => {
   } else if (d.kind === 'resize') {
     const el = S.elements.get(d.id), s = d.snaps.get(d.id);
     if (!el) return;
-    let x1 = s.x, y1 = s.y, x2 = s.x + s.w, y2 = s.y + s.h;
+    const sRect = el.type === 'draw' ? rectOf(s) : s;
+    let x1 = sRect.x, y1 = sRect.y, x2 = sRect.x + sRect.w, y2 = sRect.y + sRect.h;
     if (d.handle.includes('w')) x1 = w.x; else x2 = w.x;
     if (d.handle.includes('n')) y1 = w.y; else y2 = w.y;
-    if (e.shiftKey && s.w && s.h) { const ratio = s.w / s.h; const nw = Math.abs(x2 - x1); const nh = nw / ratio; if (d.handle.includes('n')) y1 = y2 - nh; else y2 = y1 + nh; }
-    el.x = Math.round(Math.min(x1, x2)); el.y = Math.round(Math.min(y1, y2));
-    el.w = Math.max(20, Math.round(Math.abs(x2 - x1))); el.h = Math.max(20, Math.round(Math.abs(y2 - y1)));
+    if (e.shiftKey && sRect.w && sRect.h) { const ratio = sRect.w / sRect.h; const nw = Math.abs(x2 - x1); const nh = nw / ratio; if (d.handle.includes('n')) y1 = y2 - nh; else y2 = y1 + nh; }
+    const nx = Math.round(Math.min(x1, x2)), ny = Math.round(Math.min(y1, y2));
+    const minSide = el.type === 'draw' ? 10 : 20;
+    const nw = Math.max(minSide, Math.round(Math.abs(x2 - x1))), nh = Math.max(minSide, Math.round(Math.abs(y2 - y1)));
+    if (el.type === 'draw') {
+      el.points = scaleDrawPoints(s.points, sRect, { x: nx, y: ny, w: nw, h: nh });
+    } else {
+      el.x = nx; el.y = ny; el.w = nw; el.h = nh;
+    }
   } else if (d.kind === 'create') {
     const el = S.elements.get(d.id);
     el.x = Math.min(d.start.x, w.x); el.y = Math.min(d.start.y, w.y);
@@ -1593,8 +1881,30 @@ stage.addEventListener('pointermove', (e) => {
   } else if (d.kind === 'arrow') {
     S.elements.get(d.id).to = { x: w.x, y: w.y };
   } else if (d.kind === 'pen') {
-    const pts = S.elements.get(d.id).points, last = pts[pts.length - 1];
-    if (Math.hypot(last[0] - w.x, last[1] - w.y) * S.cam.z > 2) pts.push([Math.round(w.x * 10) / 10, Math.round(w.y * 10) / 10]);
+    const el = S.elements.get(d.id);
+    if (!el) return;
+    if (e.shiftKey) {
+      d.straight = true;
+      el.points = makeStraightPoints(d.start, w);
+      updateLiveDrawNode(el);
+    } else {
+      d.straight = false;
+      const pts = el.points, last = pts[pts.length - 1];
+      if (Math.hypot(last[0] - w.x, last[1] - w.y) * S.cam.z > 1.8) {
+        const pVal = e.pointerType === 'pen' && e.pressure > 0 ? Math.round(e.pressure * 100) / 100 : 0.5;
+        pts.push([Math.round(w.x * 10) / 10, Math.round(w.y * 10) / 10, pVal]);
+        updateLiveDrawNode(el);
+      }
+    }
+    return;
+  } else if (d.kind === 'eraser') {
+    const now = performance.now();
+    d.trail.push({ x: w.x, y: w.y, t: now });
+    while (d.trail.length > 2 && now - d.trail[0].t > 240) d.trail.shift();
+    renderEraserTrail(d.trail);
+    sweepEraserSegment(d, d.prev, w);
+    d.prev = w;
+    return;
   } else if (d.kind === 'marquee') {
     const m = $('#marquee');
     const x = Math.min(d.sx, e.clientX), y = Math.min(d.sy, e.clientY), mw = Math.abs(e.clientX - d.sx), mh = Math.abs(e.clientY - d.sy);
@@ -1641,7 +1951,29 @@ stage.addEventListener('pointerup', (e) => {
   } else if (d.kind === 'pen') {
     const el = S.elements.get(d.id);
     S.elements.delete(el.id);
-    if (el.points.length > 2) addElements([el], false);
+    if (el && el.points.length >= 1) {
+      if (el.points.length === 1) {
+        const [x, y, p] = el.points[0];
+        el.points.push([x, y, p ?? 0.5]);
+      } else if (!d.straight && el.points.length > 6) {
+        const tol = Math.min(0.6, 0.45 / Math.max(0.5, S.cam.z));
+        const simplified = simplifyPoints(el.points, tol);
+        if (simplified.length >= 2) el.points = simplified;
+      }
+      if (drawFillOf(el) !== 'none' && isClosedStroke(el.points, strokeSizeOf(el))) el.closed = true;
+      const last = el.points[el.points.length - 1];
+      S.lastDrawPoint = { x: last[0], y: last[1] };
+      S.lastDrawTool = d.tool;
+      addElements([el], false);
+    }
+    renderDrawPanel();
+  } else if (d.kind === 'eraser') {
+    renderEraserTrail([]);
+    for (const id of d.marked) setErasingVisual(id, false);
+    if (d.marked.size) {
+      S.lastDrawPoint = null;
+      deleteElements([...d.marked]);
+    }
   } else if (d.kind === 'marquee') {
     $('#marquee').hidden = true;
     if (!d.moved && d.frame) S.selection = new Set([d.frame]);
@@ -1651,6 +1983,7 @@ stage.addEventListener('pointerup', (e) => {
 });
 
 stage.addEventListener('dblclick', (e) => {
+  if (S.tool === 'pen' || S.tool === 'highlight' || S.tool === 'eraser') return;
   // The first click captured the pointer on the stage, so e.target is the stage: look at
   // what is actually under the pointer.
   const under = document.elementsFromPoint(e.clientX, e.clientY).find((t) => t.closest?.('.el, g[data-id]'));
@@ -1670,7 +2003,7 @@ stage.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 // ---------------------------------------------------------------------------- keyboard
-const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', f: 'frame', c: 'comment' };
+const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', d: 'pen', k: 'highlight', e: 'eraser', f: 'frame', c: 'comment' };
 addEventListener('keydown', (e) => {
   if (typeof handleCtxMenuKey === 'function' && handleCtxMenuKey(e)) return;
   if (S.editing || e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], dialog')) return;
@@ -1701,6 +2034,13 @@ addEventListener('keydown', (e) => {
   }
   if (e.key === ']' && S.selection.size) { let z = maxZ(); updateElements([...S.selection], (el) => { el.z = ++z; }); return; }
   if (e.key === '[' && S.selection.size) { let z = minZ(); updateElements([...S.selection], (el) => { el.z = --z; }); return; }
+  if ((e.key === '[' || e.key === ']') && !S.selection.size && (S.tool === 'pen' || S.tool === 'highlight')) {
+    const mode = S.tool === 'highlight' ? 'highlight' : 'pen';
+    const cur = DRAW_SIZE_KEYS.indexOf(S.drawStyle[mode].size || 'm');
+    const next = Math.max(0, Math.min(DRAW_SIZE_KEYS.length - 1, cur + (e.key === ']' ? 1 : -1)));
+    applyDrawStylePatch({ size: DRAW_SIZE_KEYS[next] });
+    return;
+  }
   if (TOOL_KEYS[k] && !e.altKey) setTool(TOOL_KEYS[k]);
 });
 addEventListener('keyup', (e) => {
