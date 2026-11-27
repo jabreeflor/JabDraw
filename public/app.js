@@ -22,7 +22,8 @@ const AGENT_COLORS = { you: '#3b6cf6', claude: '#d97757', codex: '#10a37f', pi: 
 const AGENT_ALIASES = { agy: 'antigravity' };
 const MENTION_RE = /(^|\s)@([a-z0-9][\w-]*)/gi;
 const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-const ICONS = new Set(['claude', 'codex', 'pi', 'opencode']);
+const ICONS = new Set(['claude', 'codex', 'pi', 'opencode', 'agy']);
+const isGenericAgent = (name) => !name || name === 'you' || String(name).toLowerCase() === 'agent';
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Round avatar with the harness's real logo, or a coloured initial for anything else.
 function avatar(name, cls = '') {
@@ -596,23 +597,160 @@ function connect() {
 }
 
 // ---------------------------------------------------------------------------- chrome
+let agentsPopOpen = false;
+let lastAgentsHtml = '';
+
+function agentSnapshot() {
+  const now = Date.now();
+  const byName = new Map();
+  for (const a of S.agents) {
+    if (isGenericAgent(a?.name)) continue;
+    byName.set(a.name, { name: a.name, seen: a.seen || 0, directSeen: a.directSeen || 0, sessions: [], waiting: 0, recent: false, working: 0 });
+  }
+  const activeTasks = [];
+  for (const t of S.tasks.values()) {
+    if (!ACTIVE.includes(t.status) || isGenericAgent(t.agent)) continue;
+    activeTasks.push(t);
+    let entry = byName.get(t.agent);
+    if (!entry) {
+      entry = { name: t.agent, seen: t.updatedAt || t.createdAt || 0, directSeen: 0, sessions: [], waiting: 0, recent: false, working: 0 };
+      byName.set(t.agent, entry);
+    }
+    entry.sessions.push(t);
+    if (t.status === 'waiting') entry.waiting++;
+  }
+  const list = [...byName.values()].map((a) => {
+    a.recent = a.directSeen > 0 && now - a.directSeen < 15000;
+    a.working = a.sessions.length > 0 ? a.sessions.length : (a.recent ? 1 : 0);
+    return a;
+  }).sort((p, q) =>
+    (q.waiting - p.waiting)
+    || ((q.working > 0) - (p.working > 0))
+    || (q.working - p.working)
+    || (q.seen - p.seen));
+  const totalWorking = list.reduce((sum, a) => sum + a.working, 0);
+  const totalWaiting = list.reduce((sum, a) => sum + a.waiting, 0);
+  const rank = { waiting: 0, running: 1, queued: 2 };
+  activeTasks.sort((p, q) => (rank[p.status] ?? 9) - (rank[q.status] ?? 9) || q.updatedAt - p.updatedAt);
+  return { list, activeTasks, totalWorking, totalWaiting };
+}
+
+function closeAgentsPop() {
+  if (!agentsPopOpen) return;
+  agentsPopOpen = false;
+  $('#agentsPop').hidden = true;
+  const trigger = $('#agents .agents-trigger');
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
+
+function renderAgentsPop(snap = agentSnapshot()) {
+  const pop = $('#agentsPop');
+  if (!agentsPopOpen) { pop.hidden = true; return; }
+  const { list, activeTasks, totalWorking, totalWaiting } = snap;
+  const liveOnly = list.filter((a) => a.recent && a.sessions.length === 0);
+  const idleAgents = list.filter((a) => a.working === 0);
+  const launchers = S.launchers.filter((n) => !isGenericAgent(n));
+
+  const activeRows = [
+    ...activeTasks.map((t) => `
+      <button type="button" class="ap-row" data-task="${esc(t.id)}">
+        ${avatar(t.agent)}
+        <span class="ap-info">
+          <span class="ap-top"><b>${esc(sessionName(t))}</b><span class="status s-${esc(t.status)}">${esc(STATUS[t.status] || t.status)}</span></span>
+          <span class="ap-sub">${esc(t.title)}</span>
+        </span>
+      </button>`),
+    ...liveOnly.map((a) => `
+      <button type="button" class="ap-row" data-tag="${esc(a.name)}">
+        ${avatar(a.name)}
+        <span class="ap-info">
+          <span class="ap-top"><b>${esc(a.name)}</b><span class="status s-running">active on canvas</span></span>
+        </span>
+      </button>`),
+  ].join('');
+
+  const idleHtml = idleAgents.length ? `
+    <div class="ap-sec">Recently active</div>
+    <div class="ap-list">${idleAgents.map((a) => `
+      <button type="button" class="ap-row ap-idle" data-tag="${esc(a.name)}">
+        ${avatar(a.name)}
+        <span class="ap-info"><span class="ap-top"><b>${esc(a.name)}</b><span class="ap-meta">${a.seen ? new Date(a.seen).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'idle'}</span></span></span>
+        <span class="ap-tag-hint">Tag</span>
+      </button>`).join('')}
+    </div>` : '';
+
+  const tagHtml = launchers.length ? `
+    <div class="ap-foot">
+      <span class="ap-foot-lbl">Tag</span>
+      <div class="ap-launchers">${launchers.map((name) =>
+        `<button type="button" class="ap-launch" data-tag="${esc(name)}" title="Tag @${esc(name)}" aria-label="Tag ${esc(name)}">${avatar(name)}</button>`).join('')}</div>
+    </div>` : '';
+
+  pop.innerHTML = `
+    <div class="ap-head">
+      <span class="ap-title">Agents</span>
+      <span class="ap-pill${totalWorking ? ' live' : ''}${totalWaiting ? ' waiting' : ''}">${totalWorking} working</span>
+      <button type="button" class="ap-link" data-ap="sessions">All sessions</button>
+    </div>
+    <div class="ap-body">
+      ${activeRows ? `<div class="ap-list">${activeRows}</div>` : '<div class="ap-empty">No agents actively working.</div>'}
+      ${idleHtml}
+    </div>
+    ${tagHtml}`;
+  pop.hidden = false;
+}
+
 function renderAgents() {
   const box = $('#agents');
-  box.innerHTML = '';
-  for (const a of S.agents.sort((p, q) => q.seen - p.seen)) {
-    const active = Date.now() - a.seen < 15000;
-    const d = document.createElement('span');
-    d.className = `agent${active ? ' active' : ''}`;
-    d.title = `${a.name} · last active ${new Date(a.seen).toLocaleTimeString()}`;
-    const sessions = [...S.tasks.values()].filter((t) => t.agent === a.name && ACTIVE.includes(t.status));
-    const waiting = sessions.some((t) => t.status === 'waiting');
-    d.className += sessions.length ? ' busy' : '';
-    d.innerHTML = `${avatar(a.name)}${esc(a.name)}${sessions.length ? `<em>${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}${waiting ? ' · needs you' : ''}</em>` : ''}`;
-    d.onclick = () => openTag([...S.selection], a.name);
-    d.title += ' · click to tag';
-    box.append(d);
+  const snap = agentSnapshot();
+  const { list, totalWorking, totalWaiting } = snap;
+
+  const statusText = totalWorking
+    ? `<b>${totalWorking}</b> working${totalWaiting ? ` <span class="agents-wait">· ${totalWaiting} needs you</span>` : ''}`
+    : '<b>0</b> working';
+
+  const logosHtml = list.length ? `
+    <span class="agents-sep" aria-hidden="true"></span>
+    <span class="agents-logos">${list.map((a) => {
+      const tip = a.working
+        ? `${a.name} · ${a.working} working${a.waiting ? ` (${a.waiting} needs you)` : ''}`
+        : `${a.name} · idle · last active ${new Date(a.seen).toLocaleTimeString()}`;
+      return `<span class="agent${a.working ? ' busy' : ' idle'}${a.waiting ? ' waiting' : ''}" data-agent="${esc(a.name)}" title="${esc(tip)}" aria-label="${esc(tip)}">${avatar(a.name)}${a.working ? `<span class="agent-n">${a.working}</span>` : ''}</span>`;
+    }).join('')}</span>` : '';
+
+  const html = `<button type="button" class="agents-trigger${totalWorking ? ' live' : ''}${totalWaiting ? ' waiting' : ''}" aria-expanded="${agentsPopOpen}" aria-controls="agentsPop" title="Quick view of active agents">
+    <span class="agents-dot" aria-hidden="true"></span>
+    <span class="agents-label">${statusText}</span>
+    ${logosHtml}
+  </button>`;
+
+  box.dataset.working = String(totalWorking);
+  if (html !== lastAgentsHtml) {
+    lastAgentsHtml = html;
+    box.innerHTML = html;
   }
+  renderAgentsPop(snap);
 }
+
+$('#agents').addEventListener('click', (e) => {
+  e.stopPropagation();
+  agentsPopOpen = !agentsPopOpen;
+  lastAgentsHtml = '';
+  renderAgents();
+});
+
+$('#agentsPop').addEventListener('click', (e) => {
+  const taskBtn = e.target.closest('[data-task]');
+  if (taskBtn) { closeAgentsPop(); openThread(taskBtn.dataset.task); return; }
+  const tagBtn = e.target.closest('[data-tag]');
+  if (tagBtn) { closeAgentsPop(); openTag([...S.selection], tagBtn.dataset.tag); return; }
+  if (e.target.closest('[data-ap="sessions"]')) { closeAgentsPop(); showTaskPanel(); }
+});
+
+document.addEventListener('pointerdown', (e) => {
+  if (agentsPopOpen && !e.target.closest('#agents, #agentsPop')) closeAgentsPop();
+});
+
 setInterval(renderAgents, 5000);
 
 function renderBoards(boards = []) {
@@ -1473,7 +1611,7 @@ addEventListener('keydown', (e) => {
   if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) { fitTo(boundsOf([...S.elements.values()])); return; }
   if (e.key === '@' || (e.shiftKey && e.code === 'Digit2')) { e.preventDefault(); openTag([...S.selection]); return; }
   if ((e.key === 'Backspace' || e.key === 'Delete') && S.selection.size) { e.preventDefault(); deleteElements([...S.selection]); return; }
-  if (e.key === 'Escape') { S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
+  if (e.key === 'Escape') { if (agentsPopOpen) { closeAgentsPop(); return; } S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
   if (e.key === 'Enter' && S.selection.size === 1) { e.preventDefault(); startEdit([...S.selection][0]); return; }
   if (e.key.startsWith('Arrow') && S.selection.size) {
     e.preventDefault();
@@ -1667,7 +1805,7 @@ addEventListener('resize', () => { sendPresence(); positionMentionUi(); });
 
 // ---------------------------------------------------------------------------- tagging agents
 function taggableAgents() {
-  return [...new Set([...S.launchers, ...S.agents.map((a) => a.name)])].filter((n) => n && n !== 'you');
+  return [...new Set([...S.launchers, ...S.agents.map((a) => a.name)])].filter((n) => !isGenericAgent(n));
 }
 function matchAgents(query) {
   const q = String(query || '').toLowerCase();
@@ -1901,6 +2039,7 @@ function fillSessions() {
   syncTagAccess();
 }
 function openTag(ids, agent) {
+  closeAgentsPop();
   tagTargets = ids.filter((id) => S.elements.has(id));
   tagAgent = agent || tagAgent || S.launchers[0];
   const box = $('#tagAgents');
