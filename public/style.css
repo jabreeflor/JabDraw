@@ -698,6 +698,7 @@ body.chat-open.chat-floating .ctxbar { left: calc((100vw - var(--chat-w)) / 2); 
 }
 .rail .grow { flex: 1; }
 .rail-logo { position: relative; width: 36px; height: 36px; display: grid; place-items: center; margin-bottom: 8px; font-size: 19px; color: var(--accent); }
+.rail-logo .logo { width: 22px; height: 22px; display: block; }
 .rail-logo .conn { position: absolute; right: 2px; bottom: 1px; font-size: 8px; line-height: 1; }
 .rail-btn {
   position: relative; width: 38px; height: 38px; border: 0; padding: 0; border-radius: 9px; background: none;
