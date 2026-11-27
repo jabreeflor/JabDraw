@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Store, validBoard } from './lib/store.mjs';
 import { DATA_DIR } from './lib/paths.mjs';
 import { tools, runTool, GUIDE } from './lib/tools.mjs';
+import { listTranscripts } from './lib/transcripts.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
 import { BOARD_FILE_LIMIT, exportBoard, importBoardFile } from './lib/board-transfer.mjs';
 import { Dispatcher, knownAgents, titleModels, availableModels, harnessDefaultModels, warmLiveModels, config as dispatchConfig } from './lib/dispatch.mjs';
@@ -166,7 +167,7 @@ const server = createServer(async (req, res) => {
     const origin = req.headers.origin;
     if (origin && req.method !== 'GET' && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Cross-origin writes are not allowed' });
     const board = url.searchParams.get('board') || store.defaultBoard();
-    if ((p.startsWith('/api/') && p !== '/api/tools' && p !== '/api/boards' && p !== '/api/settings') && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
+    if ((p.startsWith('/api/') && p !== '/api/tools' && p !== '/api/boards' && p !== '/api/settings' && p !== '/api/transcripts') && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
 
     if (p === '/mcp') return handleMcp(req, res, url);
 
@@ -366,6 +367,20 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/tasks' && req.method === 'GET') {
       return send(res, 200, { tasks: store.taskList(board), ...settingsSnapshot() });
+    }
+    if (p === '/api/transcripts' && req.method === 'GET') {
+      const allBoards = ['1', 'true'].includes(url.searchParams.get('allBoards'));
+      if (!allBoards && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
+      return send(res, 200, listTranscripts(store, {
+        board: url.searchParams.get('board') || undefined,
+        allBoards,
+        agent: url.searchParams.get('agent') || undefined,
+        elementId: url.searchParams.get('elementId') || undefined,
+        query: url.searchParams.get('query') || undefined,
+        includeLogs: ['1', 'true'].includes(url.searchParams.get('includeLogs')),
+        full: ['1', 'true'].includes(url.searchParams.get('full')),
+        limit: url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined,
+      }));
     }
     if (p === '/api/tasks' && req.method === 'POST') {
       const body = await readJson(req);
