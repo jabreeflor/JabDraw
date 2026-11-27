@@ -7,6 +7,7 @@ import {
   drawBounds, isClosedStroke, buildDrawRenderData, simplifyPoints, makeStraightPoints,
   scaleDrawPoints, segmentToSegmentDist, drawIntersectsSegment, rectIntersectsSegment,
 } from './draw.js';
+import { esc, renderMarkdown as md } from './markdown.js';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('#lines'), overlay = $('#overlay'), commentsLayer = $('#commentsLayer');
@@ -41,7 +42,6 @@ const MENTION_RE = /(^|\s)@([a-z0-9][\w-]*)/gi;
 const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 const ICONS = new Set(['claude', 'codex', 'pi', 'opencode', 'agy']);
 const isGenericAgent = (name) => !name || name === 'you' || String(name).toLowerCase() === 'agent';
-const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Round avatar with the harness's real logo, or a coloured initial for anything else.
 function avatar(name, cls = '') {
   if (!name) return commentAvatar(cls);
@@ -4317,12 +4317,6 @@ function openThread(id, focusInput = true) {
     fetch(`/api/tasks/${id}/name?board=${BOARD}`, { method: 'POST' }).catch(() => {});
   }
   if (focusInput) $('#threadInput').focus();
-}
-
-function md(text) {
-  // Minimal, safe formatting for agent messages: code, bold, line breaks.
-  return esc(text).replace(/```([\s\S]*?)```/g, (_, c) => `<pre>${c.replace(/^\w*\n/, '')}</pre>`).replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
 }
 
 function shortElLabel(el) {

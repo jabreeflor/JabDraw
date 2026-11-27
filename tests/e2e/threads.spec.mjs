@@ -769,3 +769,64 @@ test.describe('shared agent transcript context', () => {
     expect(resumedPayload.prompt).toContain('codex #1');
   });
 });
+
+test.describe('clickable links in messages', () => {
+  test('bare URLs and Markdown links render as clickable external links in thread messages and comment popovers', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 100, y: 100, text: 'Link test' }], 'you');
+    await open(page, board);
+
+    // 1. Agent message with bare URL, Markdown link, inline code URL, and unsafe scheme.
+    const s = await start(request, board, 'claude', 'LINKS please https://example.com/from-user', [target.id]);
+    await expect.poll(() => status(request, board, s.id), { timeout: 15_000 }).toBe('done');
+
+    await page.locator('#rail [data-section="sessions"]').click();
+    await page.locator('#taskList li', { hasText: 'Links please' }).click();
+
+    const userBubble = page.locator('#threadMsgs .msg.you .bubble').first();
+    const userLink = userBubble.locator('a.msg-link');
+    await expect(userLink).toHaveCount(1);
+    await expect(userLink).toHaveAttribute('href', 'https://example.com/from-user');
+    await expect(userLink).toHaveAttribute('target', '_blank');
+    await expect(userLink).toHaveAttribute('rel', 'noopener noreferrer');
+
+    const aiBubble = agentSaid(page).last();
+    const aiLinks = aiBubble.locator('a.msg-link');
+    await expect(aiLinks).toHaveCount(2);
+    await expect(aiLinks.nth(0)).toHaveText('https://github.com/jabreeflor/jdraw/pull/20');
+    await expect(aiLinks.nth(0)).toHaveAttribute('href', 'https://github.com/jabreeflor/jdraw/pull/20');
+    await expect(aiLinks.nth(0)).toHaveAttribute('target', '_blank');
+    await expect(aiLinks.nth(1)).toHaveText('PR details');
+    await expect(aiLinks.nth(1)).toHaveAttribute('href', 'https://github.com/jabreeflor/jdraw/pull/20#discussion_r1');
+    // Inline code URL stays code, not an anchor; javascript: scheme is not linkified.
+    await expect(aiBubble.locator('code')).toHaveText('https://example.com/code');
+    await expect(aiBubble.locator('a[href^="javascript:"]')).toHaveCount(0);
+    // Links visually look like links (underlined, pointer cursor, legible color on both bubbles).
+    const aiLinkStyle = await aiLinks.first().evaluate((el) => {
+      const st = getComputedStyle(el);
+      return { decoration: st.textDecorationLine, cursor: st.cursor };
+    });
+    expect(aiLinkStyle.decoration).toContain('underline');
+    expect(aiLinkStyle.cursor).toBe('pointer');
+
+    // 2. Canvas comment popover also renders clickable links.
+    await page.locator('#threadBack').click();
+    await expect(page.locator('#thread')).toBeHidden();
+    const commentRes = await request.post(`/api/tasks?board=${board}`, {
+      data: {
+        mode: 'comment',
+        prompt: 'Check [PR #20](https://github.com/jabreeflor/jdraw/pull/20) and https://example.com/spec.',
+        targets: [target.id],
+      },
+    });
+    expect(commentRes.ok()).toBeTruthy();
+    const comment = await commentRes.json();
+    await page.locator(`.comment-pin[data-task="${comment.id}"]`).click();
+    const popLinks = page.locator('#commentPopover .cpop-msg-text a.msg-link');
+    await expect(popLinks).toHaveCount(2);
+    await expect(popLinks.nth(0)).toHaveText('PR #20');
+    await expect(popLinks.nth(0)).toHaveAttribute('href', 'https://github.com/jabreeflor/jdraw/pull/20');
+    await expect(popLinks.nth(1)).toHaveText('https://example.com/spec');
+    await expect(popLinks.nth(1)).toHaveAttribute('href', 'https://example.com/spec');
+  });
+});

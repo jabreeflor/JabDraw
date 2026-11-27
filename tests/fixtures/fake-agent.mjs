@@ -95,6 +95,12 @@ if (resumed) {
     searchedCount: searched.count,
     searchedIds: (searched.transcripts || []).map((t) => t.id),
   }));
+} else if (taskAsk.includes('LINKS')) {
+  console.log(
+    'PR #20 is open: https://github.com/jabreeflor/jdraw/pull/20. ' +
+    'See [PR details](https://github.com/jabreeflor/jdraw/pull/20#discussion_r1), ' +
+    'keep `https://example.com/code` as code, and ignore [bad](javascript:alert(1)).'
+  );
 } else if (taskAsk.includes('ECHO_MODEL')) {
   console.log(`model:${model || 'default'}`);
 } else if (taskAsk.includes('FAIL')) {
