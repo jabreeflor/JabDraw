@@ -119,6 +119,7 @@ Each tag starts a **session**: `claude #1`, `claude #2`, `codex #1`… A harness
 - **It talks back.** Agents post progress and answers with `canvas_reply`, and can stop to ask you with `canvas_ask`. The session shows **needs you** until you answer.
 - **Keep going after it's done.** Replying to a finished session resumes the same harness session, with the full context of the conversation: Claude `--resume`, Codex `exec resume`, Pi `--session-id`, OpenCode `--session`, agy `--conversation`. In the tag dialog, choose an existing session to continue it instead of starting a new one.
 - **See what they're touching.** While a session runs, its tagged elements glow in the agent's colour, and so does anything an agent edits.
+- **Shared transcript context.** Every session and comment thread's transcript (and raw run log) is shared context across agents. Newly launched sessions receive prior board transcripts automatically, `canvas_read` includes them, and `canvas_transcripts` searches across agents, resolved threads, raw logs, and boards so any agent already knows past design decisions.
 - **Stop or clear.** Stop a running session from its thread; delete finished ones.
 
 By default, background sessions have **full access** (shell, web, files, and canvas tools) so agents can run tools like `gh` or `git`, inspect repos, and pull tickets directly. Choose **Canvas only (read-only)** in the tag dialog — or set `"access": "canvas"` in `jdraw.config.json` — to restrict sessions to the canvas and read-only file access.
@@ -171,7 +172,7 @@ Agents (and you) can put anything a web page can be onto the canvas, and it stay
 
 | Tool | What it does |
 | --- | --- |
-| `canvas_read` | All elements, artifact console output, the human's selection and viewport, the board version. |
+| `canvas_read` | All elements, artifact console output, the human's selection and viewport, board agent transcripts, and the board version. |
 | `canvas_add` / `canvas_update` / `canvas_delete` | Change elements. Omit x/y to auto-place; `parent: frameId` makes x/y relative to a frame. |
 | `canvas_changes` | Changes since a version, with who made each one (`you` = the human). |
 | `canvas_selection` | What the human has selected right now. "Make *this* bigger" works. |
@@ -180,7 +181,8 @@ Agents (and you) can put anything a web page can be onto the canvas, and it stay
 | `canvas_task_update` | Claim a session (`running`), or finish it (`done` / `failed`) with a result. |
 | `canvas_reply` | Write to the human in your thread. |
 | `canvas_ask` | Ask the human and wait for the answer. |
-| `canvas_thread` | Read a session's whole conversation. |
+| `canvas_thread` | Read a session's complete conversation (and optional raw run log). |
+| `canvas_transcripts` | Read or search all agent and comment transcripts (across agents, resolved threads, raw run logs, or all boards). |
 | `canvas_tag` | Start a session for another agent. |
 | `canvas_boards` | List boards. |
 
@@ -195,6 +197,7 @@ bin/jdraw.mjs focus abc123
 bin/jdraw.mjs tasks                            # sessions waiting for you
 bin/jdraw.mjs reply t-1a2b3c "On it"
 bin/jdraw.mjs say t-1a2b3c "Use blue instead"  # as the human
+bin/jdraw.mjs transcripts "dock" --all-boards  # search all agent transcripts
 bin/jdraw.mjs tag pi "Mock up this screen" f1
 bin/jdraw.mjs help
 ```

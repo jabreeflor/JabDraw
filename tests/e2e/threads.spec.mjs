@@ -705,3 +705,67 @@ test.describe.serial('model selection', () => {
     await expect(page.locator('#threadWho')).not.toContainText('claude #2');
   });
 });
+
+test.describe('shared agent transcript context', () => {
+  test('new and resumed agents receive prior board transcripts in prompts, canvas_read, and canvas_transcripts', async ({ request }, info) => {
+    const board = boardFor(info);
+    const otherBoard = `${board}-other`;
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Dock layout' }], 'you');
+
+    // 1. First agent (claude) finishes a design session on this board.
+    const s1 = await start(request, board, 'claude', 'Use bottom dock for wide canvas', [target.id]);
+    await expect.poll(() => status(request, board, s1.id), { timeout: 15_000 }).toBe('done');
+
+    // 2. Leave a resolved comment on the same board, plus a session on a second board.
+    const commentRes = await request.post(`/api/tasks?board=${board}`, {
+      data: { mode: 'comment', prompt: 'Keep Patrick Hand only on canvas nodes', targets: [target.id] },
+    });
+    const comment = await commentRes.json();
+    await request.post(`/api/tasks/${comment.id}/resolve?board=${board}`, { data: { resolved: true } });
+
+    const sOther = await start(request, otherBoard, 'pi', 'Archive mobile drawer rationale');
+    await expect.poll(() => status(request, otherBoard, sOther.id), { timeout: 15_000 }).toBe('done');
+
+    // 3. Tag a different agent (codex) on the same board -> it automatically gets prior transcripts
+    //    in its prompt, in canvas_read, and via canvas_transcripts.
+    const s2 = await start(request, board, 'codex', 'CHECK_CONTEXT Patrick Hand', [target.id]);
+    await expect.poll(() => status(request, board, s2.id), { timeout: 15_000 }).toBe('done');
+    const codexDone = await session(request, board, s2.id);
+    const payload = JSON.parse(codexDone.messages.filter((m) => m.from === 'codex').pop().text);
+    expect(payload.promptHasPrior).toBe(true);
+    expect(payload.prompt).toContain('Use bottom dock for wide canvas');
+    expect(payload.prompt).toContain('Keep Patrick Hand only on canvas nodes');
+    expect(payload.readTranscriptCount).toBe(3);
+    expect(payload.readSessions.some((t) => t.id === s1.id)).toBe(true);
+    expect(payload.readSessions.some((t) => t.id === comment.id)).toBe(true);
+    expect(payload.searchedIds).toContain(comment.id);
+    expect(payload.searchedIds).not.toContain(s1.id);
+
+    // 3b. External MCP/REST tool call (canvas_transcripts) filters cleanly by agent and query.
+    const toolRes = await request.post('/api/tools/canvas_transcripts', {
+      data: { board, agent: 'comment', query: 'Patrick Hand' },
+    });
+    expect(toolRes.ok()).toBeTruthy();
+    const toolBody = await toolRes.json();
+    expect(toolBody.transcripts.map((t) => t.id)).toEqual([comment.id]);
+
+    // 4. REST /api/transcripts searches across all boards and includes raw run logs.
+    const restRes = await request.get(`/api/transcripts?allBoards=true&query=mobile+drawer&includeLogs=true`);
+    expect(restRes.ok()).toBeTruthy();
+    const restBody = await restRes.json();
+    expect(restBody.count).toBe(1);
+    expect(restBody.transcripts[0].board).toBe(otherBoard);
+    expect(restBody.transcripts[0].hasLog).toBe(true);
+    expect(restBody.transcripts[0].log).toContain('run 1');
+
+    // 5. Resuming claude after codex ran injects codex's update into claude's resume prompt.
+    await request.post(`/api/tasks/${s1.id}/messages?board=${board}`, { data: { text: 'CHECK_CONTEXT' } });
+    await expect.poll(async () => (await session(request, board, s1.id)).runs, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => status(request, board, s1.id), { timeout: 15_000 }).toBe('done');
+    const resumedDone = await session(request, board, s1.id);
+    const resumedPayload = JSON.parse(resumedDone.messages.filter((m) => m.from === 'claude').pop().text);
+    expect(resumedPayload.resumed).toBe(true);
+    expect(resumedPayload.promptHasUpdates).toBe(true);
+    expect(resumedPayload.prompt).toContain('codex #1');
+  });
+});

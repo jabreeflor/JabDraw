@@ -67,6 +67,8 @@ async function tool(name, args = {}) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const target = (/^- ([\w-]+) \(/m.exec(prompt) || [])[1];
+const askMatch = /^.+ asks:\n([\s\S]*?)\n\n(?:Elements they tagged:|No elements were tagged)/m.exec(prompt);
+const taskAsk = askMatch ? askMatch[1] : prompt;
 
 async function addNote(text, color = 'yellow') {
   let x = 0, y = 0;
@@ -76,20 +78,36 @@ async function addNote(text, color = 'yellow') {
 
 if (resumed) {
   const said = (prompt.match(/^> (.*)$/m) || [])[1] || '';
-  console.log(`resumed ${session}: ${said}`);
-} else if (prompt.includes('ECHO_MODEL')) {
+  if (said.includes('CHECK_CONTEXT')) {
+    console.log(JSON.stringify({ resumed: true, promptHasUpdates: prompt.includes('Updates from other agent transcripts'), prompt }));
+  } else {
+    console.log(`resumed ${session}: ${said}`);
+  }
+} else if (taskAsk.includes('CHECK_CONTEXT')) {
+  const read = await tool('canvas_read');
+  const query = (/CHECK_CONTEXT(?:\s+(.+))?/.exec(taskAsk) || [])[1]?.trim();
+  const searched = await tool('canvas_transcripts', query ? { query, allBoards: query.includes('ALL_BOARDS') } : {});
+  console.log(JSON.stringify({
+    promptHasPrior: prompt.includes('Prior agent transcripts'),
+    prompt,
+    readTranscriptCount: read.transcriptCount,
+    readSessions: (read.transcripts || []).map((t) => ({ id: t.id, session: t.session, title: t.title, messages: t.messages })),
+    searchedCount: searched.count,
+    searchedIds: (searched.transcripts || []).map((t) => t.id),
+  }));
+} else if (taskAsk.includes('ECHO_MODEL')) {
   console.log(`model:${model || 'default'}`);
-} else if (prompt.includes('FAIL')) {
+} else if (taskAsk.includes('FAIL')) {
   console.error('fake agent: something broke');
   process.exit(3);
-} else if (prompt.includes('HANG')) {
+} else if (taskAsk.includes('HANG')) {
   await tool('canvas_reply', { text: 'starting a long job' });
   await sleep(120000);
-} else if (prompt.includes('ASK')) {
+} else if (taskAsk.includes('ASK')) {
   const { answer } = await tool('canvas_ask', { question: 'Which colour?', timeout_sec: 60 });
   await addNote('asked note', answer || 'gray');
   console.log(`Made it ${answer}`);
-} else if (prompt.includes('SLOW')) {
+} else if (taskAsk.includes('SLOW')) {
   await tool('canvas_reply', { text: 'working on it' });
   let heard = null;
   for (let i = 0; i < 100 && !heard; i++) {
