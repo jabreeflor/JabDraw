@@ -485,3 +485,69 @@ test.describe('active agents bar and quick view', () => {
     await expect(page.locator('#agents')).toContainText('0 working');
   });
 });
+
+test.describe('redesigned chat window', () => {
+  test('supports floating, docked and mini-pill layouts, session switcher & tabs, and spatial canvas links', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [n1, n2] = await agentAdd(request, board, [
+      { type: 'note', x: 0, y: 0, w: 220, h: 140, color: 'yellow', text: 'Hero copy' },
+      { type: 'note', x: 280, y: 0, w: 220, h: 140, color: 'blue', text: 'Pricing card' },
+    ], 'you');
+    await open(page, board);
+
+    const s1 = await start(request, board, 'claude', 'ASK me which colour', [n1.id]);
+    const s2 = await start(request, board, 'codex', 'Add a note', [n2.id]);
+    await expect.poll(() => status(request, board, s1.id)).toBe('waiting');
+    await expect.poll(() => status(request, board, s2.id)).toBe('done');
+
+    // Fit board in view after codex's auto-focus, then open s1 from its canvas pill -> Floating layout on the right.
+    await page.keyboard.press('Shift+Digit1');
+    await page.waitForTimeout(350);
+    await page.locator(`[data-id="${n1.id}"] .taskpill`).click();
+    await expect(page.locator('#thread')).toBeVisible();
+    await expect(page.locator('body')).toHaveClass(/chat-floating/);
+    await expect(page.locator('#threadCtx .chat-el-chip')).toContainText('Hero copy');
+
+    // Hovering a linked element chip spotlights it on the canvas via #hoverbox.
+    await page.locator('#threadCtx .chat-el-chip').first().hover();
+    await expect(page.locator('#hoverbox')).toBeVisible();
+
+    // Toggle Floating -> Docked right panel -> Mini pill -> Expand back to Docked.
+    await page.locator('#chatDockBtn').click();
+    await expect(page.locator('body')).toHaveClass(/chat-docked/);
+    await page.locator('#chatCompactBtn').click();
+    await expect(page.locator('#thread')).toBeHidden();
+    await expect(page.locator('#chatPill')).toBeVisible();
+    await expect(page.locator('#chatPillName')).toHaveText('claude #1');
+    await page.locator('#chatPillExpand').click();
+    await expect(page.locator('#thread')).toBeVisible();
+    await expect(page.locator('body')).toHaveClass(/chat-docked/);
+
+    // Switch sessions via the header dropdown, then enable Open Tabs in the overflow menu.
+    await page.locator('#threadSwitcherBtn').click();
+    await expect(page.locator('#threadSwitcher')).toBeVisible();
+    await page.locator(`#threadSwitcher [data-switch-id="${s2.id}"]`).click();
+    await expect(page.locator('#threadWho')).toContainText('codex #1');
+
+    await page.locator('#chatMoreBtn').click();
+    await page.locator('#chatToggleTabs').click();
+    await expect(page.locator('#chatTabs')).toBeVisible();
+    await expect(page.locator('#chatTabs .chat-tab')).toHaveCount(2);
+    await page.locator(`#chatTabs [data-tab-id="${s1.id}"]`).click();
+    await expect(page.locator('#threadWho')).toContainText('claude #1');
+
+    // Select a canvas note and attach it to the composer via + Attach 1 selected.
+    await page.locator(`[data-id="${n2.id}"]`).click();
+    await expect(page.locator('#chatAttachSel')).toContainText('+ Attach 1 selected');
+    await page.locator('#chatAttachSel').click();
+    await expect(page.locator('#chatAttached .chat-att-chip')).toContainText('Pricing card');
+
+    // Send reply with attached reference -> resolves waiting state.
+    await page.locator('#threadInput').fill('teal');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => status(request, board, s1.id)).toBe('done');
+    const finalSession = await session(request, board, s1.id);
+    const userMsg = finalSession.messages.filter((m) => m.from === 'you').pop();
+    expect(userMsg.text).toContain(n2.id);
+  });
+});
