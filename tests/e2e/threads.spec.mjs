@@ -33,10 +33,12 @@ test.describe('threads', () => {
     await page.locator('#tagPrompt').fill('Add a note next to this');
     await page.locator('#tagSend').click();
 
-    // The thread opens, the tagged note glows and shows who is on it.
-    await expect(page.locator('#threadWho')).toContainText('claude #1');
+    // The thread opens, the fast model renames "claude #1" to a short title, and the tagged note glows.
+    await expect(page.locator('#threadWho')).toContainText('Add a note next to this');
+    await expect(page.locator('#chatAccessBadge')).toHaveText('Full access');
+    await expect(page.locator('#chatModelBadge')).toHaveText('Opus');
     await expect(page.locator(`[data-id="${target.id}"]`)).toHaveClass(/working/);
-    await expect(page.locator(`[data-id="${target.id}"] .taskpill`)).toContainText('claude #1 · working');
+    await expect(page.locator(`[data-id="${target.id}"] .taskpill`)).toContainText('Add a note next to this · working');
     await expect(page.locator('#agents')).toContainText('1 working');
     await expect(page.locator('#agents .agent[data-agent="claude"]')).toContainText('1');
     await expect(page.locator('#agents .agent[data-agent="claude"] .av-claude img')).toBeVisible();
@@ -56,11 +58,11 @@ test.describe('threads', () => {
     await open(page, board);
     const s = await start(request, board, 'codex', 'ASK me which colour', [target.id]);
     const pill = page.locator(`[data-id="${target.id}"] .taskpill`);
-    await expect(pill).toContainText('codex #1 · needs you');
+    await expect(pill).toContainText('Ask me which colour · needs you');
     await expect(page.locator('#taskCount')).toHaveClass(/alert/);
     await pill.click();
     await expect(agentSaid(page).last()).toHaveText('Which colour?');
-    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Answer codex #1/);
+    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Answer Ask me which colour/);
     await page.locator('#threadInput').fill('teal');
     await page.keyboard.press('Enter');
 
@@ -74,7 +76,7 @@ test.describe('threads', () => {
     await open(page, board);
     const s = await start(request, board, 'pi', 'SLOW job');
     await page.locator('#rail [data-section="sessions"]').click();
-    await page.locator('#taskList li', { hasText: 'pi #1' }).click();
+    await page.locator('#taskList li', { hasText: 'Slow job' }).click();
     await expect(agentSaid(page).first()).toHaveText('working on it');
     await page.locator('#threadInput').fill('use blue instead');
     await page.keyboard.press('Enter');
@@ -92,8 +94,8 @@ test.describe('threads', () => {
     expect(first.sessionId).toMatch(/^[0-9a-f-]{36}$/);
 
     await page.locator('#rail [data-section="sessions"]').click();
-    await page.locator('#taskList li', { hasText: 'claude #1' }).click();
-    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Reply to continue claude #1/);
+    await page.locator('#taskList li', { hasText: 'Add a note' }).click();
+    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Reply to continue Add a note/);
     await page.locator('#threadInput').fill('one more thing');
     await page.keyboard.press('Enter');
     await expect(agentSaid(page).last()).toHaveText(`resumed ${first.sessionId}: one more thing`);
@@ -169,7 +171,7 @@ test.describe('threads', () => {
     // Stopping one lets the queued one start.
     const running = (await session(request, board)).find((t) => t.status === 'running');
     await page.locator('#rail [data-section="sessions"]').click();
-    await page.locator('#taskList li', { hasText: `claude #${running.n}` }).click();
+    await page.locator('#taskList li', { hasText: running.title }).click();
     await page.locator('#threadStop').click();
     await expect(page.locator('#threadWho .status')).toHaveText('stopped');
     await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('Stopped by you');
@@ -219,7 +221,7 @@ test.describe('threads', () => {
     expect(note.text).toBe('@codex build a prototype');
     await expect(page.locator(`[data-id="${note.id}"] .mention`)).toHaveText('@codex');
     await expect(page.locator(`[data-id="${note.id}"]`)).toHaveClass(/working/);
-    await expect(page.locator(`[data-id="${note.id}"] .taskpill`)).toContainText('codex #1');
+    await expect(page.locator(`[data-id="${note.id}"] .taskpill`)).toContainText('Build a prototype');
 
     // Agent actually ran and landed work on the canvas right away.
     const notes = await waitForElements(request, board, 'note', 2);
@@ -289,7 +291,7 @@ test.describe('threads', () => {
     const s = await start(request, board, 'codex', 'FAIL please');
     await expect.poll(() => status(request, board, s.id)).toBe('failed');
     await page.locator('#rail [data-section="sessions"]').click();
-    await page.locator('#taskList li', { hasText: 'codex #1' }).click();
+    await page.locator('#taskList li', { hasText: 'Fail please' }).click();
     await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('exited with code 3');
     await expect(page.locator('#threadMsgs .msg.system').last()).toContainText('something broke');
     page.once('dialog', (d) => d.accept());
@@ -318,7 +320,7 @@ test.describe('agy (Antigravity)', () => {
     expect(final).not.toContain('conversation_id');
 
     await page.locator('#rail [data-section="sessions"]').click();
-    await page.locator('#taskList li', { hasText: 'agy #1' }).click();
+    await page.locator('#taskList li', { hasText: 'Add a note next to this' }).click();
     await page.locator('#threadInput').fill('make it bigger');
     await page.keyboard.press('Enter');
     await expect(agentSaid(page).last()).toContainText(`resumed ${done.sessionId}: make it bigger`, { timeout: 15_000 });
@@ -362,12 +364,12 @@ test.describe('comments, routing, and small-model session naming', () => {
     expect(done.agent).toBe('claude');
     expect(done.titleState).toBe('named');
     expect(done.titleModel).toBe('haiku');
-    expect(done.title).toBe('Tighten Hero Spacing And');
+    expect(done.title).toBe('Tighten hero spacing and contrast');
     await expect(pop).toContainText('named by haiku');
 
     // Sessions sidebar displays the auto-generated title + model badge.
     await page.locator('#rail [data-section="sessions"]').click();
-    await expect(page.locator('#taskList li', { hasText: 'Tighten Hero Spacing And' })).toContainText('haiku');
+    await expect(page.locator('#taskList li', { hasText: 'Tighten hero spacing and contrast' })).toContainText('haiku');
   });
 
   test('comment tool (C) places a pin on canvas that can be routed or resolved', async ({ page, request }, info) => {
@@ -435,7 +437,7 @@ test.describe('comments, routing, and small-model session naming', () => {
     const done = await session(request, board, saved.id);
     expect(done.titleState).toBe('named');
     expect(done.titleModel).toBe('gpt-6-luna');
-    expect(done.title).toBe('Audit Navigation States');
+    expect(done.title).toBe('Audit navigation states');
   });
 });
 
@@ -466,8 +468,8 @@ test.describe('active agents bar and quick view', () => {
     const pop = page.locator('#agentsPop');
     await expect(pop).toBeVisible();
     await expect(pop.locator('.ap-pill')).toHaveText('2 working');
-    await expect(pop.locator(`.ap-row[data-task="${s1.id}"]`)).toContainText('claude #1');
-    await expect(pop.locator(`.ap-row[data-task="${s2.id}"]`)).toContainText('agy #1');
+    await expect(pop.locator(`.ap-row[data-task="${s1.id}"]`)).toContainText('Hang one');
+    await expect(pop.locator(`.ap-row[data-task="${s2.id}"]`)).toContainText('Hang two');
 
     // Escape closes the quick view.
     await page.keyboard.press('Escape');
@@ -477,7 +479,7 @@ test.describe('active agents bar and quick view', () => {
     await page.locator('#agents .agents-trigger').click();
     await pop.locator(`.ap-row[data-task="${s1.id}"]`).click();
     await expect(pop).toBeHidden();
-    await expect(page.locator('#threadWho')).toContainText('claude #1');
+    await expect(page.locator('#threadWho')).toContainText('Hang one');
 
     // Stopping both sessions brings the count back to 0 working while keeping logos idle.
     await request.post(`/api/tasks/${s1.id}/cancel?board=${board}`);
@@ -518,7 +520,7 @@ test.describe('redesigned chat window', () => {
     await page.locator('#chatCompactBtn').click();
     await expect(page.locator('#thread')).toBeHidden();
     await expect(page.locator('#chatPill')).toBeVisible();
-    await expect(page.locator('#chatPillName')).toHaveText('claude #1');
+    await expect(page.locator('#chatPillName')).toHaveText('Ask me which colour');
     await page.locator('#chatPillExpand').click();
     await expect(page.locator('#thread')).toBeVisible();
     await expect(page.locator('body')).toHaveClass(/chat-docked/);
@@ -527,14 +529,14 @@ test.describe('redesigned chat window', () => {
     await page.locator('#threadSwitcherBtn').click();
     await expect(page.locator('#threadSwitcher')).toBeVisible();
     await page.locator(`#threadSwitcher [data-switch-id="${s2.id}"]`).click();
-    await expect(page.locator('#threadWho')).toContainText('codex #1');
+    await expect(page.locator('#threadWho')).toContainText('Add a note');
 
     await page.locator('#chatMoreBtn').click();
     await page.locator('#chatToggleTabs').click();
     await expect(page.locator('#chatTabs')).toBeVisible();
     await expect(page.locator('#chatTabs .chat-tab')).toHaveCount(2);
     await page.locator(`#chatTabs [data-tab-id="${s1.id}"]`).click();
-    await expect(page.locator('#threadWho')).toContainText('claude #1');
+    await expect(page.locator('#threadWho')).toContainText('Ask me which colour');
 
     // Select a canvas note and attach it to the composer via + Attach 1 selected.
     await page.locator(`[data-id="${n2.id}"]`).click();
@@ -552,13 +554,13 @@ test.describe('redesigned chat window', () => {
   });
 });
 
-test.describe('model selection', () => {
+test.describe.serial('model selection', () => {
   test('settings configures default model and tagging allows selecting a different model on the fly', async ({ page, request }, info) => {
     const board = boardFor(info);
     const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Auth flow' }], 'you');
     await open(page, board);
     try {
-      // 1. Configure default model for claude (sonnet) and codex (gpt-6.2-sol) in Agent Settings.
+      // 1. Configure default model for claude (sonnet) and codex (gpt-6-astra) in Agent Settings.
       await page.locator('#settingsBtn').click();
       await expect(page.locator('#settingsDialog')).toBeVisible();
       const claudeRow = page.locator('#settingsList [data-settings-agent="claude"]');
@@ -566,7 +568,7 @@ test.describe('model selection', () => {
       await claudeModelSel.selectOption('sonnet');
       await expect(claudeRow.locator('[data-row-saved="claude"]')).toHaveClass(/show/);
       const codexRow = page.locator('#settingsList [data-settings-agent="codex"]');
-      await codexRow.locator('select[data-default-model]').selectOption('gpt-6.2-sol');
+      await codexRow.locator('select[data-default-model]').selectOption('gpt-6-astra');
       await expect(codexRow.locator('[data-row-saved="codex"]')).toHaveClass(/show/);
       await page.locator('#settingsDialog button', { hasText: 'Done' }).click();
       await expect(page.locator('#settingsDialog')).toBeHidden();
@@ -613,7 +615,7 @@ test.describe('model selection', () => {
       const pop = page.locator('#commentPopover');
       await pop.locator('[data-pick-agent="codex"]').click();
       const cpopModel = pop.locator('[data-cpop-model]');
-      await expect(cpopModel).toHaveValue('gpt-6.2-sol');
+      await expect(cpopModel).toHaveValue('gpt-6-astra');
       await cpopModel.selectOption('gpt-6-luna');
       await pop.locator('[data-route-go]').click();
 
@@ -654,5 +656,116 @@ test.describe('model selection', () => {
     expect(s.agent).toBe('agy');
     expect(s.model).toBe('claude-opus-5-5-high');
     expect(s.messages.some((m) => m.text.includes('model:claude-opus-5-5-high'))).toBe(true);
+  });
+
+  test('defaults use non-fast models, UI has no emojis, and opening a session renames claude #1 via fast model', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+
+    // 1. Agent settings defaults to non-fast models (Opus, GPT-6.2-Sol, Gemini 4 Neon) and shows no emojis.
+    await page.locator('#settingsBtn').click();
+    await expect(page.locator('#settingsDialog')).toBeVisible();
+    await expect(page.locator('#settingsList [data-settings-agent="claude"] select[data-default-model]')).toHaveValue('opus');
+    await expect(page.locator('#settingsList [data-settings-agent="codex"] select[data-default-model]')).toHaveValue('gpt-6.2-sol');
+    await expect(page.locator('#settingsList [data-settings-agent="agy"] select[data-default-model]')).toHaveValue('gemini-4-neon-high');
+    await expect(page.locator('#settingsList [data-settings-agent="opencode"] select[data-default-model]')).toHaveValue('opencode/big-pickle');
+    const settingsText = await page.locator('#settingsDialog').innerText();
+    expect(/\p{Extended_Pictographic}|✦/u.test(settingsText)).toBe(false);
+    await page.locator('#settingsDialog button', { hasText: 'Done' }).click();
+
+    // 2. Starting a new claude session starts as "claude #1", then haiku renames it live to a short one-sentence title.
+    await page.keyboard.press('Shift+Digit2');
+    await page.locator('.tagagent', { hasText: 'claude' }).click();
+    await expect(page.locator('#tagModel')).toHaveValue('opus');
+    await page.locator('#tagPrompt').fill('SLOW_TITLE Build a short video trailer for this app');
+    await page.locator('#tagSend').click();
+
+    await expect(page.locator('#thread')).toBeVisible();
+    await expect(page.locator('#threadWho')).toContainText('claude #1');
+    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Message claude #1 while it works/);
+    await expect(page.locator('#chatAccessBadge')).toHaveText('Full access');
+    const chatTextBefore = await page.locator('#thread').innerText();
+    expect(/\p{Extended_Pictographic}|✦/u.test(chatTextBefore)).toBe(false);
+
+    // Once haiku finishes naming, "claude #1" is replaced by the short one-sentence title everywhere.
+    await expect(page.locator('#threadWho')).toContainText('Build a short video trailer for this app', { timeout: 10_000 });
+    await expect(page.locator('#threadWho')).not.toContainText('claude #1');
+    await expect(page.locator('#threadTitle')).toContainText('titled by haiku');
+    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Build a short video trailer for this app/);
+    await expect(page.locator('#chatModelBadge')).toHaveText('Opus');
+
+    // 3. Opening an existing unnamed session (dispatch: false) triggers the fast model to rename it too.
+    const unnamed = await (await request.post(`/api/tasks?board=${board}`, {
+      data: { agent: 'claude', prompt: 'Sketch a clean onboarding flow for mobile', dispatch: false },
+    })).json();
+    expect(unnamed.titleState).toBe('fallback');
+    await page.locator('#rail [data-section="sessions"]').click();
+    await page.locator('#taskList li', { hasText: 'claude #2' }).click();
+    await expect(page.locator('#threadWho')).toContainText('Sketch a clean onboarding flow for mobile', { timeout: 10_000 });
+    await expect(page.locator('#threadWho')).not.toContainText('claude #2');
+  });
+});
+
+test.describe('shared agent transcript context', () => {
+  test('new and resumed agents receive prior board transcripts in prompts, canvas_read, and canvas_transcripts', async ({ request }, info) => {
+    const board = boardFor(info);
+    const otherBoard = `${board}-other`;
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Dock layout' }], 'you');
+
+    // 1. First agent (claude) finishes a design session on this board.
+    const s1 = await start(request, board, 'claude', 'Use bottom dock for wide canvas', [target.id]);
+    await expect.poll(() => status(request, board, s1.id), { timeout: 15_000 }).toBe('done');
+
+    // 2. Leave a resolved comment on the same board, plus a session on a second board.
+    const commentRes = await request.post(`/api/tasks?board=${board}`, {
+      data: { mode: 'comment', prompt: 'Keep Patrick Hand only on canvas nodes', targets: [target.id] },
+    });
+    const comment = await commentRes.json();
+    await request.post(`/api/tasks/${comment.id}/resolve?board=${board}`, { data: { resolved: true } });
+
+    const sOther = await start(request, otherBoard, 'pi', 'Archive mobile drawer rationale');
+    await expect.poll(() => status(request, otherBoard, sOther.id), { timeout: 15_000 }).toBe('done');
+
+    // 3. Tag a different agent (codex) on the same board -> it automatically gets prior transcripts
+    //    in its prompt, in canvas_read, and via canvas_transcripts.
+    const s2 = await start(request, board, 'codex', 'CHECK_CONTEXT Patrick Hand', [target.id]);
+    await expect.poll(() => status(request, board, s2.id), { timeout: 15_000 }).toBe('done');
+    const codexDone = await session(request, board, s2.id);
+    const payload = JSON.parse(codexDone.messages.filter((m) => m.from === 'codex').pop().text);
+    expect(payload.promptHasPrior).toBe(true);
+    expect(payload.prompt).toContain('Use bottom dock for wide canvas');
+    expect(payload.prompt).toContain('Keep Patrick Hand only on canvas nodes');
+    expect(payload.readTranscriptCount).toBe(3);
+    expect(payload.readSessions.some((t) => t.id === s1.id)).toBe(true);
+    expect(payload.readSessions.some((t) => t.id === comment.id)).toBe(true);
+    expect(payload.searchedIds).toContain(comment.id);
+    expect(payload.searchedIds).not.toContain(s1.id);
+
+    // 3b. External MCP/REST tool call (canvas_transcripts) filters cleanly by agent and query.
+    const toolRes = await request.post('/api/tools/canvas_transcripts', {
+      data: { board, agent: 'comment', query: 'Patrick Hand' },
+    });
+    expect(toolRes.ok()).toBeTruthy();
+    const toolBody = await toolRes.json();
+    expect(toolBody.transcripts.map((t) => t.id)).toEqual([comment.id]);
+
+    // 4. REST /api/transcripts searches across all boards and includes raw run logs.
+    const restRes = await request.get(`/api/transcripts?allBoards=true&query=mobile+drawer&includeLogs=true`);
+    expect(restRes.ok()).toBeTruthy();
+    const restBody = await restRes.json();
+    expect(restBody.count).toBe(1);
+    expect(restBody.transcripts[0].board).toBe(otherBoard);
+    expect(restBody.transcripts[0].hasLog).toBe(true);
+    expect(restBody.transcripts[0].log).toContain('run 1');
+
+    // 5. Resuming claude after codex ran injects codex's update into claude's resume prompt.
+    await request.post(`/api/tasks/${s1.id}/messages?board=${board}`, { data: { text: 'CHECK_CONTEXT' } });
+    await expect.poll(async () => (await session(request, board, s1.id)).runs, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => status(request, board, s1.id), { timeout: 15_000 }).toBe('done');
+    const resumedDone = await session(request, board, s1.id);
+    const resumedPayload = JSON.parse(resumedDone.messages.filter((m) => m.from === 'claude').pop().text);
+    expect(resumedPayload.resumed).toBe(true);
+    expect(resumedPayload.promptHasUpdates).toBe(true);
+    expect(resumedPayload.prompt).toContain('codex #1');
   });
 });

@@ -18,7 +18,8 @@ Usage:
   jdraw task <id> <running|done|failed> ["result"]   Claim or finish a session
   jdraw reply <id> "<message>"           Write to the human in a session thread
   jdraw ask <id> "<question>"            Ask the human and wait for the answer
-  jdraw thread <id>                      Read a session's conversation
+  jdraw thread <id> [--log]              Read a session's conversation (and optional raw run log)
+  jdraw transcripts [query]              Read or search all agent transcripts (--all-boards, --agent, --element, --logs, --full)
   jdraw say <id> "<message>"             (as the human) write in a thread; resumes it if finished
   jdraw tag <agent> "<what to do>" [id...]          Start a session for an agent
   jdraw workdir [<folder>]               Show or set the board's project folder
@@ -37,13 +38,18 @@ Examples:
   jdraw update '{"id":"dock-v1","text":"Dock v1 (approved)"}'`;
 
 const argv = process.argv.slice(2);
-const opts = { board: undefined, as: process.env.JDRAW_AGENT || 'agent', full: false, ids: undefined };
+const opts = { board: undefined, as: process.env.JDRAW_AGENT || 'agent', full: false, ids: undefined, allBoards: false, agent: undefined, elementId: undefined, logs: false, limit: undefined };
 const rest = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--board') opts.board = argv[++i];
   else if (a === '--as') opts.as = argv[++i];
   else if (a === '--full') opts.full = true;
+  else if (a === '--all-boards') opts.allBoards = true;
+  else if (a === '--agent') opts.agent = argv[++i];
+  else if (a === '--element') opts.elementId = argv[++i];
+  else if (a === '--logs' || a === '--log') opts.logs = true;
+  else if (a === '--limit') opts.limit = Number(argv[++i]);
   else if (a === '--all') rest.push('--all');
   else if (a === '--ids') opts.ids = argv[++i].split(',');
   else if (a === '-h' || a === '--help') rest.unshift('help');
@@ -78,7 +84,16 @@ try {
       case 'task': out(await call('canvas_task_update', { id: args[0], status: args[1], result: args.slice(2).join(' ') || undefined })); break;
       case 'reply': out(await call('canvas_reply', { id: args[0], text: args.slice(1).join(' ') })); break;
       case 'ask': out(await call('canvas_ask', { id: args[0], question: args.slice(1).join(' ') })); break;
-      case 'thread': out(await call('canvas_thread', { id: args[0] })); break;
+      case 'thread': out(await call('canvas_thread', { id: args[0], includeLog: opts.logs || undefined, full: opts.full || undefined })); break;
+      case 'transcripts': out(await call('canvas_transcripts', {
+        query: args.join(' ').trim() || undefined,
+        allBoards: opts.allBoards || undefined,
+        agent: opts.agent,
+        elementId: opts.elementId,
+        includeLogs: opts.logs || undefined,
+        full: opts.full || undefined,
+        limit: Number.isFinite(opts.limit) ? opts.limit : undefined,
+      })); break;
       case 'say': {
         const r = await fetch(`${BASE}/api/tasks/${args[0]}/messages${opts.board ? `?board=${opts.board}` : ''}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: args.slice(1).join(' ') }) });
         out(await r.json()); break;

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Store, validBoard } from './lib/store.mjs';
 import { DATA_DIR } from './lib/paths.mjs';
 import { tools, runTool, GUIDE } from './lib/tools.mjs';
+import { listTranscripts } from './lib/transcripts.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
 import { BOARD_FILE_LIMIT, exportBoard, importBoardFile } from './lib/board-transfer.mjs';
 import { Dispatcher, knownAgents, titleModels, availableModels, harnessDefaultModels, warmLiveModels, config as dispatchConfig } from './lib/dispatch.mjs';
@@ -166,7 +167,7 @@ const server = createServer(async (req, res) => {
     const origin = req.headers.origin;
     if (origin && req.method !== 'GET' && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Cross-origin writes are not allowed' });
     const board = url.searchParams.get('board') || store.defaultBoard();
-    if ((p.startsWith('/api/') && p !== '/api/tools' && p !== '/api/boards' && p !== '/api/settings') && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
+    if ((p.startsWith('/api/') && p !== '/api/tools' && p !== '/api/boards' && p !== '/api/settings' && p !== '/api/transcripts') && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
 
     if (p === '/mcp') return handleMcp(req, res, url);
 
@@ -179,7 +180,7 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/state' && req.method === 'GET') {
       const b = store.board(board);
-      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), ...settingsSnapshot(), artifactPort: ARTIFACT_PORT, meta: b.meta });
+      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), org: store.orgSnapshot(), tasks: store.taskList(b.name), ...settingsSnapshot(), artifactPort: ARTIFACT_PORT, meta: b.meta });
     }
     if (p === '/api/settings' && req.method === 'GET') {
       return send(res, 200, settingsSnapshot());
@@ -197,7 +198,76 @@ const server = createServer(async (req, res) => {
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
 
-    if (p === '/api/boards' && req.method === 'GET') return send(res, 200, { boards: store.listBoards(), default: store.defaultBoard() });
+    if (p === '/api/boards' && req.method === 'GET') return send(res, 200, { boards: store.listBoards(), org: store.orgSnapshot(), default: store.defaultBoard() });
+    if (p === '/api/boards/create' && req.method === 'POST') {
+      const body = await readJson(req);
+      const name = String(body.name || '').trim();
+      const folderId = body.folderId ? String(body.folderId) : null;
+      try {
+        const b = store.createBoard(name, { folderId });
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 201, { ok: true, board: b.name, boards, org });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/move' && req.method === 'POST') {
+      const body = await readJson(req);
+      const targetBoard = String(body.board || board);
+      const folderId = body.folderId ? String(body.folderId) : null;
+      try {
+        store.moveBoard(targetBoard, folderId);
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 200, { ok: true, board: targetBoard, folderId, boards, org });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/pin' && req.method === 'POST') {
+      const body = await readJson(req);
+      const targetBoard = String(body.board || board);
+      const pinned = body.pinned !== false;
+      try {
+        store.pinBoard(targetBoard, pinned);
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 200, { ok: true, board: targetBoard, pinned, boards, org });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/folders' && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        const folder = store.createFolder(body.name, body.parentId || null);
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 201, { ok: true, folder, boards, org });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/folders/rename' && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        const folder = store.renameFolder(body.id, body.name);
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 200, { ok: true, folder, boards, org });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/folders/move' && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        const folder = store.moveFolder(body.id, body.parentId || null);
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 200, { ok: true, folder, boards, org });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/boards/folders/delete' && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        const r = store.deleteFolder(body.id);
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 200, { ok: true, ...r, boards, org });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
     if (p === '/api/boards/export' && req.method === 'GET') {
       if (!store.hasBoard(board)) return send(res, 404, { error: 'Board not found' });
       try {
@@ -215,7 +285,7 @@ const server = createServer(async (req, res) => {
         const bytes = await readBody(req, BOARD_FILE_LIMIT);
         const { name, elements } = importBoardFile(JSON.parse(bytes.toString('utf8')));
         const b = store.importBoard(name, elements);
-        broadcastAll({ type: 'boards', boards: store.listBoards() });
+        broadcastAll({ type: 'boards', boards: store.listBoards(), org: store.orgSnapshot() });
         return send(res, 201, { board: b.name });
       } catch (e) { return send(res, 400, { error: e instanceof SyntaxError ? 'Board file must contain valid JSON' : e.message }); }
     }
@@ -233,9 +303,9 @@ const server = createServer(async (req, res) => {
           if (!streams.has(to)) streams.set(to, set);
           else for (const s of set) streams.get(to).add(s);
         }
-        const boards = store.listBoards();
-        broadcastAll({ type: 'boards', boards });
-        return send(res, 200, { ok: true, board: b.name, boards });
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 200, { ok: true, board: b.name, boards, org });
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p === '/api/boards/duplicate' && req.method === 'POST') {
@@ -243,9 +313,9 @@ const server = createServer(async (req, res) => {
       const from = String(body.from || board), to = body.to ? String(body.to).trim() : undefined;
       try {
         const b = store.duplicateBoard(from, to);
-        const boards = store.listBoards();
-        broadcastAll({ type: 'boards', boards });
-        return send(res, 200, { ok: true, board: b.name, boards });
+        const boards = store.listBoards(), org = store.orgSnapshot();
+        broadcastAll({ type: 'boards', boards, org });
+        return send(res, 200, { ok: true, board: b.name, boards, org });
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p === '/api/boards/clear' && req.method === 'POST') {
@@ -265,6 +335,7 @@ const server = createServer(async (req, res) => {
           for (const t of store.taskList(target)) if (dispatcher.isRunning(t.id)) dispatcher.cancel(target, t.id);
         }
         const r = store.deleteBoard(target);
+        const org = store.orgSnapshot();
         const next = r.boards[0] || r.default || 'main';
         const set = streams.get(target);
         if (set) {
@@ -272,8 +343,8 @@ const server = createServer(async (req, res) => {
           for (const s of set) s.write(msg);
           streams.delete(target);
         }
-        broadcastAll({ type: 'boards', boards: r.boards });
-        return send(res, 200, { ok: true, ...r, next });
+        broadcastAll({ type: 'boards', boards: r.boards, org });
+        return send(res, 200, { ok: true, ...r, org, next });
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
 
@@ -296,6 +367,20 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/tasks' && req.method === 'GET') {
       return send(res, 200, { tasks: store.taskList(board), ...settingsSnapshot() });
+    }
+    if (p === '/api/transcripts' && req.method === 'GET') {
+      const allBoards = ['1', 'true'].includes(url.searchParams.get('allBoards'));
+      if (!allBoards && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
+      return send(res, 200, listTranscripts(store, {
+        board: url.searchParams.get('board') || undefined,
+        allBoards,
+        agent: url.searchParams.get('agent') || undefined,
+        elementId: url.searchParams.get('elementId') || undefined,
+        query: url.searchParams.get('query') || undefined,
+        includeLogs: ['1', 'true'].includes(url.searchParams.get('includeLogs')),
+        full: ['1', 'true'].includes(url.searchParams.get('full')),
+        limit: url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined,
+      }));
     }
     if (p === '/api/tasks' && req.method === 'POST') {
       const body = await readJson(req);
@@ -325,6 +410,14 @@ const server = createServer(async (req, res) => {
       const body = await readJson(req);
       try { return send(res, 200, store.updateTask(board, m[1], { resolved: body.resolved !== false })); }
       catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/name$/)) && req.method === 'POST') {
+      const task = store.board(board).tasks.get(m[1]);
+      if (!task) return send(res, 404, { error: `Session "${m[1]}" not found` });
+      if (task.agent && task.status !== 'comment' && task.titleState !== 'named') {
+        dispatcher.nameSession(board, m[1]);
+      }
+      return send(res, 200, task);
     }
     if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/messages$/)) && req.method === 'POST') {
       const body = await readJson(req);
@@ -396,6 +489,7 @@ server.listen(PORT, HOST, () => {
   console.log(`REST tools   →  http://localhost:${PORT}/api/tools`);
   console.log(`Artifacts    →  http://localhost:${ARTIFACT_PORT}/a/<board>/<id>/  (own origin, fully interactive)`);
   warmLiveModels(dispatchConfig().harnesses, () => {
-    broadcastAll({ type: 'settings', availableModels: availableModels() });
+    const snap = settingsSnapshot();
+    broadcastAll({ type: 'settings', agentModels: snap.agentModels, availableModels: snap.availableModels });
   });
 });

@@ -25,18 +25,22 @@ const prompt = argv[argv.length - 1];
 // Fast small-model session naming mode used by jdraw's auto-title pipeline.
 if (titleModel) {
   const rawTask = (/^Task:\s*(.+)$/m.exec(prompt) || [])[1] || prompt;
+  const delayMs = rawTask.includes('SLOW_TITLE') ? 450 : Number(process.env.JDRAW_TITLE_DELAY_MS || 0);
+  if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
   const words = rawTask
+    .replace(/\bSLOW_TITLE\b/g, ' ')
     .replace(/(^|\s)@[\w-]+/g, ' ')
     .replace(/[^a-z0-9\s]/gi, ' ')
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .slice(0, 4)
-    .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
-  const title = words.length ? words.join(' ') : 'Canvas Session';
-  if (outFile) writeFileSync(outFile, title);
-  else if (agyJson) process.stdout.write(JSON.stringify({ conversation_id: crypto.randomUUID(), status: 'SUCCESS', response: title }) + '\n');
-  else process.stdout.write(`${title}\n`);
+    .slice(0, 8);
+  const sentence = words.length
+    ? words[0][0].toUpperCase() + words[0].slice(1).toLowerCase() + (words.length > 1 ? ' ' + words.slice(1).map((w) => w.toLowerCase()).join(' ') : '')
+    : 'Canvas session';
+  if (outFile) writeFileSync(outFile, sentence);
+  else if (agyJson) process.stdout.write(JSON.stringify({ conversation_id: crypto.randomUUID(), status: 'SUCCESS', response: sentence }) + '\n');
+  else process.stdout.write(`${sentence}\n`);
   process.exit(0);
 }
 
@@ -63,6 +67,8 @@ async function tool(name, args = {}) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const target = (/^- ([\w-]+) \(/m.exec(prompt) || [])[1];
+const askMatch = /^.+ asks:\n([\s\S]*?)\n\n(?:Elements they tagged:|No elements were tagged)/m.exec(prompt);
+const taskAsk = askMatch ? askMatch[1] : prompt;
 
 async function addNote(text, color = 'yellow') {
   let x = 0, y = 0;
@@ -72,20 +78,36 @@ async function addNote(text, color = 'yellow') {
 
 if (resumed) {
   const said = (prompt.match(/^> (.*)$/m) || [])[1] || '';
-  console.log(`resumed ${session}: ${said}`);
-} else if (prompt.includes('ECHO_MODEL')) {
+  if (said.includes('CHECK_CONTEXT')) {
+    console.log(JSON.stringify({ resumed: true, promptHasUpdates: prompt.includes('Updates from other agent transcripts'), prompt }));
+  } else {
+    console.log(`resumed ${session}: ${said}`);
+  }
+} else if (taskAsk.includes('CHECK_CONTEXT')) {
+  const read = await tool('canvas_read');
+  const query = (/CHECK_CONTEXT(?:\s+(.+))?/.exec(taskAsk) || [])[1]?.trim();
+  const searched = await tool('canvas_transcripts', query ? { query, allBoards: query.includes('ALL_BOARDS') } : {});
+  console.log(JSON.stringify({
+    promptHasPrior: prompt.includes('Prior agent transcripts'),
+    prompt,
+    readTranscriptCount: read.transcriptCount,
+    readSessions: (read.transcripts || []).map((t) => ({ id: t.id, session: t.session, title: t.title, messages: t.messages })),
+    searchedCount: searched.count,
+    searchedIds: (searched.transcripts || []).map((t) => t.id),
+  }));
+} else if (taskAsk.includes('ECHO_MODEL')) {
   console.log(`model:${model || 'default'}`);
-} else if (prompt.includes('FAIL')) {
+} else if (taskAsk.includes('FAIL')) {
   console.error('fake agent: something broke');
   process.exit(3);
-} else if (prompt.includes('HANG')) {
+} else if (taskAsk.includes('HANG')) {
   await tool('canvas_reply', { text: 'starting a long job' });
   await sleep(120000);
-} else if (prompt.includes('ASK')) {
+} else if (taskAsk.includes('ASK')) {
   const { answer } = await tool('canvas_ask', { question: 'Which colour?', timeout_sec: 60 });
   await addNote('asked note', answer || 'gray');
   console.log(`Made it ${answer}`);
-} else if (prompt.includes('SLOW')) {
+} else if (taskAsk.includes('SLOW')) {
   await tool('canvas_reply', { text: 'working on it' });
   let heard = null;
   for (let i = 0; i < 100 && !heard; i++) {

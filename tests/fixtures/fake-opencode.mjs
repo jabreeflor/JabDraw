@@ -7,9 +7,11 @@ if (titleIdx > -1) {
   assert.equal(config.permission['*'], 'deny');
   const prompt = args.at(-1);
   const rawTask = (/^Task:\s*(.+)$/m.exec(prompt) || [])[1] || prompt;
-  const words = rawTask.replace(/(^|\s)@[\w-]+/g, ' ').replace(/[^a-z0-9\s]/gi, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 4)
-    .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
-  console.log(JSON.stringify({ type: 'text', part: { text: words.join(' ') || 'Canvas Session' } }));
+  const words = rawTask.replace(/(^|\s)@[\w-]+/g, ' ').replace(/[^a-z0-9\s]/gi, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 8);
+  const title = words.length
+    ? words[0][0].toUpperCase() + words[0].slice(1).toLowerCase() + (words.length > 1 ? ' ' + words.slice(1).map((w) => w.toLowerCase()).join(' ') : '')
+    : 'Canvas session';
+  console.log(JSON.stringify({ type: 'text', part: { text: title } }));
   process.exit(0);
 }
 const perm = config.agent[`jdraw-${process.env.JDRAW_TASK}`].permission['*'];
@@ -21,6 +23,9 @@ const emit = (type, data) => console.log(JSON.stringify({ type, sessionID, ...da
 emit('step_start', {});
 // Ensure the session survives output larger than the diagnostic tail.
 emit('tool_use', { part: { state: { output: 'x'.repeat(25000) } } });
-if (args.at(-1).includes('FAIL')) emit('error', { error: { data: { message: 'Provider unavailable' } } });
-else if (args.at(-1).includes('PERM')) emit('text', { part: { text: `perm:${perm}` } });
+const prompt = args.at(-1);
+const askMatch = /^.+ asks:\n([\s\S]*?)\n\n(?:Elements they tagged:|No elements were tagged)/m.exec(prompt);
+const taskAsk = askMatch ? askMatch[1] : prompt;
+if (taskAsk.includes('FAIL')) emit('error', { error: { data: { message: 'Provider unavailable' } } });
+else if (taskAsk.includes('PERM')) emit('text', { part: { text: `perm:${perm}` } });
 else emit('text', { part: { text: resumed ? `Resumed ${sessionID}` : 'OpenCode answered' } });

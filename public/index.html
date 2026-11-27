@@ -16,6 +16,7 @@
             <path d="M0,0 L10,5 L0,10 z" fill="context-stroke" />
           </marker>
         </defs>
+        <path id="eraserTrail" class="eraser-trail" d="" />
       </svg>
       <div id="overlay"></div>
       <div id="commentsLayer"></div>
@@ -52,12 +53,24 @@
       <span id="sbTitle" class="sb-name">Layers</span>
       <span id="sbCount" class="sb-count"></span>
       <span class="grow"></span>
+      <button id="sbNewFolder" class="sbtoggle" title="New folder" aria-label="New folder"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/><path d="M12 11v6M9 14h6"/></svg></button>
       <button id="sbNewBoard" class="sbtoggle" title="New board" aria-label="New board"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="sbCopyMd" class="sbtoggle" title="Copy as Markdown" aria-label="Copy as Markdown"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg></button>
       <button id="sidebarClose" class="sbtoggle" title="Collapse (⌘\)" aria-label="Collapse sidebar"><svg viewBox="0 0 24 24"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg></button>
     </div>
     <section class="sb-pane" data-pane="boards">
-      <ol id="sbBoards" class="sb-list"></ol>
+      <div class="sb-search">
+        <input id="sbBoardFilter" class="sb-filter" type="search" placeholder="Search boards…" autocomplete="off" spellcheck="false" />
+        <button id="sbBoardSort" class="sb-fbtn sb-sort-btn" type="button" data-sort="alpha" title="Sort: A–Z (click for Recently edited)" aria-label="Sort boards">
+          <svg viewBox="0 0 24 24"><path d="M4 7h11M4 12h8M4 17h5M17 7v10m0 0l-3-3m3 3l3-3"/></svg>
+        </button>
+      </div>
+      <div id="sbPinnedWrap" class="sb-pinned-wrap" hidden>
+        <div class="sb-sec-lbl">Pinned</div>
+        <ol id="sbPinned" class="sb-list sb-boards"></ol>
+      </div>
+      <ol id="sbBoards" class="sb-list sb-boards"></ol>
+      <div id="sbRootDrop" class="sb-root-drop" hidden>Drop here to move to top level</div>
     </section>
     <section class="sb-pane" data-pane="layers">
       <div class="sb-search">
@@ -192,14 +205,71 @@
       <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="7"/></svg></button>
     <button data-tool="arrow" title="Arrow (A)">
       <svg viewBox="0 0 24 24"><path d="M5 19L19 5M10 5h9v9"/></svg></button>
-    <button data-tool="pen" title="Pen (P)">
+    <button data-tool="pen" title="Draw (D / P · Shift for straight line)">
       <svg viewBox="0 0 24 24"><path d="M4 20c4-1 6-6 9-9l3-3 2 2-3 3c-3 3-8 5-11 7z"/></svg></button>
+    <button data-tool="highlight" title="Highlight (K · Shift for straight line)">
+      <svg viewBox="0 0 24 24"><path d="M15.5 4.5l4 4L10 18H6v-4L15.5 4.5z"/><path d="M4 20h16"/></svg></button>
+    <button data-tool="eraser" title="Eraser (E)">
+      <svg viewBox="0 0 24 24"><path d="M7 20h12"/><path d="M5.5 14.5l8.3-8.3a2 2 0 012.8 0l2.7 2.7a2 2 0 010 2.8L12 19H8.3l-2.8-2.8a1.2 1.2 0 010-1.7z"/><path d="M11 9l4.5 4.5"/></svg></button>
     <button data-tool="frame" title="Frame / screen (F)">
       <svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg></button>
     <span class="sep"></span>
     <button id="tagBtn" data-tool="comment" title="Comment (C)">
       <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.4 8.4 0 01-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.4 8.4 0 013.8-.9h.5a8.5 8.5 0 018 8z"/></svg></button>
   </nav>
+
+  <aside id="drawPanel" class="draw-panel" aria-label="Draw style" hidden>
+    <div class="dp-head">
+      <span id="dpTitle" class="dp-title">Draw</span>
+      <span id="dpHint" class="dp-hint">Shift = line</span>
+    </div>
+    <div id="dpColors" class="dp-colors" role="group" aria-label="Color"></div>
+    <div class="dp-row dp-opacity">
+      <span class="dp-lbl">Opacity</span>
+      <input id="dpOpacity" type="range" min="10" max="100" step="5" value="100" aria-label="Opacity" />
+      <span id="dpOpacityVal" class="dp-val">100%</span>
+    </div>
+    <div class="dp-section" data-dp-sec="fill">
+      <span class="dp-lbl">Fill</span>
+      <div id="dpFill" class="dp-seg" role="group" aria-label="Fill">
+        <button type="button" data-draw-fill="none" title="No fill" aria-label="No fill">
+          <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5.5 14.5l9-9" stroke="currentColor" stroke-width="1.5"/></svg>
+        </button>
+        <button type="button" data-draw-fill="semi" title="Semi fill (closed shapes)" aria-label="Semi fill">
+          <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6" fill="currentColor" fill-opacity="0.26" stroke="currentColor" stroke-width="1.6"/></svg>
+        </button>
+        <button type="button" data-draw-fill="solid" title="Solid fill (closed shapes)" aria-label="Solid fill">
+          <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6" fill="currentColor" stroke="currentColor" stroke-width="1.6"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="dp-section" data-dp-sec="dash">
+      <span class="dp-lbl">Style</span>
+      <div id="dpDash" class="dp-seg" role="group" aria-label="Stroke style">
+        <button type="button" data-draw-dash="draw" title="Draw (hand-drawn)" aria-label="Draw style">
+          <svg viewBox="0 0 20 20"><path d="M3 13c2.5-5 4.5 3 7-3s4.5 4 7-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" data-draw-dash="solid" title="Solid" aria-label="Solid style">
+          <svg viewBox="0 0 20 20"><path d="M3 10h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" data-draw-dash="dashed" title="Dashed" aria-label="Dashed style">
+          <svg viewBox="0 0 20 20"><path d="M3 10h3.5M9.5 10h3.5M16 10h1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" data-draw-dash="dotted" title="Dotted" aria-label="Dotted style">
+          <svg viewBox="0 0 20 20"><circle cx="4" cy="10" r="1.4" fill="currentColor"/><circle cx="8" cy="10" r="1.4" fill="currentColor"/><circle cx="12" cy="10" r="1.4" fill="currentColor"/><circle cx="16" cy="10" r="1.4" fill="currentColor"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="dp-section" data-dp-sec="size">
+      <span class="dp-lbl">Size</span>
+      <div id="dpSize" class="dp-seg" role="group" aria-label="Stroke size">
+        <button type="button" data-draw-size="s" title="Small ([)">S</button>
+        <button type="button" data-draw-size="m" title="Medium">M</button>
+        <button type="button" data-draw-size="l" title="Large">L</button>
+        <button type="button" data-draw-size="xl" title="Extra large (])">XL</button>
+      </div>
+    </div>
+  </aside>
 
   <div id="zoomCtl" class="zoomctl">
     <button id="zoomOut" title="Zoom out (⌘−)">−</button>
@@ -216,7 +286,7 @@
     <pre id="helpCmds"></pre>
     <p>No MCP? Any agent with a shell can use the CLI: <code>bin/jdraw.mjs read</code></p>
     <h3>Shortcuts</h3>
-    <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · P pen · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
+    <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · D / P draw (Shift for line) · K highlight · E eraser · F frame · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
     <form method="dialog"><button>Close</button></form>
   </dialog>
 

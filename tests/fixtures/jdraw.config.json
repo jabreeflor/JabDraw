@@ -42,6 +42,7 @@
       "args": ["tests/fixtures/fake-opencode.mjs", "-m", "{model}", "{prompt}"],
       "resumeArgs": ["tests/fixtures/fake-opencode.mjs", "--session", "{sessionId}", "-m", "{model}", "{prompt}"],
       "models": [
+        { "id": "opencode/big-pickle", "label": "Big Pickle" },
         { "id": "ollama/gemma4:e4b", "label": "gemma4:e4b (ollama)" },
         { "id": "opencode/hy4-flash-free", "label": "HY4 Flash Free" }
       ],
