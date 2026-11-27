@@ -226,6 +226,350 @@ function boundsOf(els) {
 const intersects = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 const contains = (a, b) => b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h;
 
+// ---------------------------------------------------------------------------- sandboxes
+// A sandbox is a frame owned by an agent session (el.session = its task id) or reserved
+// by the human (el.sandbox = true): that piece of work's own part of the canvas. From
+// outside you see a summary card; step in and everything else dims, its thread opens,
+// and you work in there with just those agents.
+const SB_STATE = { queued: 'work', running: 'work', waiting: 'need', done: 'ok', failed: 'bad', cancelled: 'idle' };
+const SB_LABEL = { work: 'working', need: 'needs you', ok: 'done', bad: 'failed', idle: 'stopped', ready: 'unassigned' };
+let sbCache = null;
+const isSandbox = (el) => el?.type === 'frame' && !!(el.session || el.sandbox);
+function sbIndex() {
+  if (sbCache) return sbCache;
+  const boxes = [...S.elements.values()].filter((el) => isSandbox(el) && !el._draft);
+  const parentOf = new Map(); // element id -> innermost sandbox that holds it
+  for (const el of S.elements.values()) {
+    if (el._draft) continue;
+    const r = rectOf(el); if (!r) continue;
+    let best = null;
+    for (const f of boxes) if (f.id !== el.id && contains(f, r) && (!isSandbox(el) || f.w * f.h > r.w * r.h) && (!best || f.w * f.h < best.w * best.h)) best = f;
+    if (best) parentOf.set(el.id, best);
+  }
+  const open = new Set();
+  for (let f = S.elements.get(S.sandbox); f; f = parentOf.get(f.id)) open.add(f.id);
+  return (sbCache = { boxes, parentOf, open });
+}
+// Sessions working on this sandbox's piece of work: the owner, then the ones it handed work to.
+function sbSessions(taskId) {
+  if (!taskId) return [];
+  const out = [], walk = (id) => { const t = S.tasks.get(id); if (!t || out.includes(t)) return; out.push(t); for (const c of S.tasks.values()) if (c.parentTask === id) walk(c.id); };
+  walk(taskId);
+  return out;
+}
+function sbState(taskId) {
+  const fam = sbSessions(taskId);
+  if (!fam.length) return 'idle';
+  if (fam.some((t) => t.status === 'waiting')) return 'need';
+  return SB_STATE[fam[0].status] || 'idle';
+}
+function sbStateFor(el) {
+  if (!el) return 'idle';
+  if (el.session && S.tasks.has(el.session)) return sbState(el.session);
+  if (el.sandbox) return 'ready';
+  return 'idle';
+}
+function sbClasses(el) {
+  if (el._draft) return ' sandbox sbx-draft';
+  const { parentOf, open } = sbIndex();
+  let c = '';
+  if (isSandbox(el)) c += ` sandbox${open.has(el.id) ? ' sbx-open' : ''}`;
+  for (let f = parentOf.get(el.id); f; f = parentOf.get(f.id)) if (!open.has(f.id)) { c += ' sbx-veiled'; break; }
+  if (S.sandbox && el.id !== S.sandbox) {
+    const inside = (() => { for (let f = parentOf.get(el.id); f; f = parentOf.get(f.id)) if (f.id === S.sandbox) return true; return false; })();
+    if (!inside) c += ' sbx-out';
+  }
+  return c;
+}
+function renderSandboxMeta(n, el) {
+  let meta = n.querySelector('.sbmeta');
+  if (!isSandbox(el) || el._draft) { meta?.remove(); delete n.dataset.sb; return; }
+  const state = sbStateFor(el), fam = sbSessions(el.session);
+  n.dataset.sb = state;
+  if (!meta) { meta = document.createElement('div'); meta.className = 'sbmeta'; n.appendChild(meta); }
+  const avatars = fam.length ? fam.map((t) => avatar(t.agent, 'sbx-av')).join('') : avatar('you', 'sbx-av');
+  const html = `${avatars}<span class="sbx-state">${SB_LABEL[state]}</span>`;
+  if (meta._html !== html) { meta._html = html; meta.innerHTML = html; }
+}
+function renderSandboxCovers() {
+  const { boxes, parentOf, open } = sbIndex();
+  const want = new Set();
+  for (const f of boxes) {
+    let veiled = false;
+    for (let p = parentOf.get(f.id); p; p = parentOf.get(p.id)) if (!open.has(p.id)) { veiled = true; break; }
+    if (open.has(f.id) || veiled) continue;
+    want.add(f.id);
+    let c = layer.querySelector(`.sbcover[data-sb-id="${CSS.escape(f.id)}"]`);
+    if (!c) { c = document.createElement('div'); c.className = 'sbcover'; c.dataset.sbId = f.id; layer.appendChild(c); }
+    const state = sbStateFor(f), fam = sbSessions(f.session), owner = fam[0];
+    const unassigned = !owner && !!f.sandbox;
+    const last = fam.flatMap((t) => t.messages.filter((m) => m.from !== 'you' && m.from !== 'system').map((m) => ({ ...m, agent: t.agent }))).sort((a, b) => b.ts - a.ts)[0];
+    const subs = fam.length - 1;
+    const who = owner
+      ? `${esc(sessionName(owner))}${subs ? ` + ${subs} helper${subs > 1 ? 's' : ''}` : ''} + you`
+      : (unassigned ? 'Reserved by you · no agent yet' : 'session ended');
+    const rowAvatars = fam.length ? fam.map((t) => avatar(t.agent, 'sbx-av')).join('') : avatar('you', 'sbx-av');
+    const actions = unassigned
+      ? '<div class="sbx-actions"><button class="sbx-enter" type="button">Step in</button><button class="sbx-assign" type="button">Assign agent</button></div>'
+      : '<button class="sbx-enter" type="button">Step in</button>';
+    const html = `<div class="sbcard"><div class="sbx-title">${esc(f.text || owner?.title || 'Sandbox')}</div>
+      <div class="sbx-row">${rowAvatars}<span class="sbx-pill">${SB_LABEL[state]}</span></div>
+      <div class="sbx-who">${who}</div>
+      ${last ? `<div class="sbx-last"><b>${esc(last.from)}:</b> ${esc(clip(last.text.replace(/\s+/g, ' '), 120))}</div>` : ''}
+      ${actions}</div>`;
+    if (c._html !== html) { c._html = html; c.innerHTML = html; }
+    c.dataset.sb = state;
+    let inEntered = false;
+    for (let p = parentOf.get(f.id); p; p = parentOf.get(p.id)) if (p.id === S.sandbox) inEntered = true;
+    c.classList.toggle('sbx-out', !!S.sandbox && !inEntered);
+    const st = c.style;
+    st.left = `${f.x}px`; st.top = `${f.y}px`; st.width = `${f.w}px`; st.height = `${f.h}px`;
+    st.zIndex = String(Math.round((f.z || 0) + 900000 + (f.w ? 1e6 / f.w : 0)));
+    // Readable at any zoom (13px on screen), but never bigger than the sandbox can hold.
+    st.fontSize = `min(calc(13px / var(--z)), ${Math.round(Math.max(10, Math.min(f.w / 18, f.h / 13)))}px)`;
+  }
+  for (const c of [...layer.querySelectorAll('.sbcover')]) if (!want.has(c.dataset.sbId)) c.remove();
+  renderSandboxBar();
+}
+function renderSandboxBar() {
+  let bar = document.getElementById('sbbar');
+  const f = S.sandbox && S.elements.get(S.sandbox);
+  if (!f) { bar?.remove(); document.body.classList.remove('in-sandbox'); return; }
+  // The sandbox you're in grew (an agent added work or spawned a helper): keep all of it in view.
+  if (S.sbFitted && (f.w > S.sbFitted.w || f.h > S.sbFitted.h)) { S.sbFitted = { w: f.w, h: f.h }; requestAnimationFrame(() => sbFit(rectOf(f))); }
+  document.body.classList.add('in-sandbox');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'sbbar'; document.body.appendChild(bar); }
+  const { parentOf } = sbIndex();
+  const chain = []; for (let p = parentOf.get(f.id); p; p = parentOf.get(p.id)) if (isSandbox(p)) chain.unshift(p);
+  const fam = sbSessions(f.session);
+  const unassigned = !fam.length && !!f.sandbox;
+  const right = unassigned
+    ? `<span class="sbx-members">${avatar('you', 'sbx-av')}</span><span class="sbx-note">reserved by you</span><button class="sbx-assign-bar" type="button" data-sb-assign="${esc(f.id)}">Assign agent</button>`
+    : `<span class="sbx-members">${fam.map((t) => `<span title="${esc(sessionName(t))}">${avatar(t.agent, 'sbx-av')}</span>`).join('')}${avatar('you', 'sbx-av')}</span><span class="sbx-note">only these agents and you work here</span>`;
+  const html = `<button class="sbx-crumb" data-sb-go="">All work</button>${chain.map((p) => `<span class="sep">›</span><button class="sbx-crumb" data-sb-go="${esc(p.id)}">${esc(clip(p.text || 'Sandbox', 28))}</button>`).join('')}<span class="sep">›</span><b>${esc(clip(f.text || 'Sandbox', 40))}</b>
+    ${right}<button class="sbx-out-btn" data-sb-go="..">Step out <kbd>Esc</kbd></button>`;
+  if (bar._html !== html) { bar._html = html; bar.innerHTML = html; }
+  bar.dataset.sb = sbStateFor(f);
+}
+function enterSandbox(id, { thread = true } = {}) {
+  const f = S.elements.get(id); if (!isSandbox(f)) return;
+  if (!S.sandbox) S.sbReturnCam = { ...S.cam };
+  S.sandbox = id; S.selection.clear();
+  sbCache = null; renderAll();
+  if (thread && f.session && S.tasks.has(f.session)) { openThread(f.session, false); S.sbThread = f.session; }
+  sbFit(rectOf(f));
+}
+// Fit a sandbox into the canvas area that's left once the sidebar, the bar and the chat take their room.
+function sbFit(r) {
+  S.sbFitted = { w: r.w, h: r.h };
+  const left = sidebarInset() + 30, top = 110;
+  const th = $('#thread'), tr = th && !th.hidden && th.offsetWidth ? th.getBoundingClientRect() : null;
+  const right = (tr && tr.left > innerWidth / 2 ? tr.left : innerWidth) - 30, bottom = innerHeight - 90;
+  const vw = Math.max(200, right - left), vh = Math.max(200, bottom - top);
+  const z = Math.max(0.05, Math.min(1.25, vw / r.w, vh / (r.h + 40)));
+  animateCam({ z, x: left + (vw - r.w * z) / 2 - r.x * z, y: top + 20 + (vh - (r.h + 40) * z) / 2 + 20 * z - r.y * z });
+}
+function exitSandbox(to) {
+  const cur = S.elements.get(S.sandbox);
+  const parent = to === undefined || to === '..' ? (cur && sbIndex().parentOf.get(cur.id)) : (to ? S.elements.get(to) : null);
+  if (parent && isSandbox(parent)) { enterSandbox(parent.id); return; }
+  S.sandbox = null; S.sbFitted = null; sbCache = null; renderAll();
+  // Leaving the sandbox leaves its conversation too (unless you've moved on to another thread).
+  if (S.sbThread && S.thread === S.sbThread) closeThread();
+  S.sbThread = null;
+  if (S.sbReturnCam) animateCam(S.sbReturnCam); S.sbReturnCam = null;
+}
+document.addEventListener('click', (e) => {
+  const assign = e.target.closest('#sbbar [data-sb-assign]');
+  if (assign) {
+    const f = S.elements.get(assign.dataset.sbAssign);
+    if (f) openSandboxDialog({ frameId: f.id, title: f.text, requireAgent: true });
+    return;
+  }
+  const go = e.target.closest('#sbbar [data-sb-go]'); if (!go) return;
+  exitSandbox(go.dataset.sbGo);
+});
+
+// ---- human-created sandboxes dialog (draw with S, right-click, convert frame, or assign agent) ----
+const sbDlg = $('#sandboxDialog');
+let sbDlgState = null;
+
+function clearSbDraft() {
+  if (sbDlgState?.draftId && S.elements.has(sbDlgState.draftId)) {
+    S.elements.delete(sbDlgState.draftId);
+    renderAll();
+  }
+}
+
+function syncSbDlgUi() {
+  if (!sbDlgState) return;
+  const { agent, requireAgent, frameId } = sbDlgState;
+  for (const b of $('#sbAgentPicker').children) {
+    const on = b.dataset.agent === agent;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  const modelRow = $('#sbModelRow');
+  const promptRow = $('#sbPromptRow');
+  if (agent) {
+    const sel = $('#sbModel');
+    if (sbDlgState.modelAgent !== agent) {
+      sbDlgState.modelAgent = agent;
+      sbDlgState.model = S.agentModels?.[agent] || '';
+      sel.innerHTML = modelOptionsHtml(agent, sbDlgState.model);
+      sel.value = sbDlgState.model;
+    }
+    modelRow.hidden = false;
+    promptRow.hidden = false;
+  } else {
+    modelRow.hidden = true;
+    promptRow.hidden = true;
+  }
+  const submit = $('#sbDlgSubmit');
+  if (agent) submit.textContent = requireAgent ? 'Assign & start' : 'Start sandbox';
+  else submit.textContent = frameId ? 'Convert to sandbox' : 'Create sandbox';
+  $('#sbDlgErr').hidden = true;
+}
+
+function openSandboxDialog(opts = {}) {
+  closeTagComposer();
+  closeCommentPopover();
+  if (typeof closeAgentsPop === 'function') closeAgentsPop();
+  clearSbDraft();
+
+  const frame = opts.frameId ? S.elements.get(opts.frameId) : null;
+  const rect = frame ? rectOf(frame) : (Number.isFinite(opts.x) && Number.isFinite(opts.y) ? { x: opts.x, y: opts.y, w: opts.w || 900, h: opts.h || 600 } : null);
+  const requireAgent = !!opts.requireAgent;
+  const defaultAgent = requireAgent ? (opts.agent || S.launchers[0] || null) : (opts.agent || null);
+  sbDlgState = {
+    x: rect?.x, y: rect?.y, w: rect?.w, h: rect?.h,
+    frameId: opts.frameId || null,
+    draftId: opts.draftId || null,
+    requireAgent,
+    agent: defaultAgent,
+    modelAgent: null,
+    model: '',
+  };
+
+  const titleEl = $('#sbDlgTitle');
+  const descEl = $('#sbDlgDesc');
+  const hintEl = $('#sbAgentHint');
+  if (requireAgent) {
+    titleEl.textContent = 'Assign agent to sandbox';
+    descEl.textContent = 'Pick an agent and tell it what to work on inside this sandbox.';
+    hintEl.textContent = '(choose who works here)';
+  } else if (frame) {
+    titleEl.textContent = 'Turn frame into sandbox';
+    descEl.textContent = 'Lock this frame as a sandbox. Assign an agent now, or reserve it and assign one later.';
+    hintEl.textContent = '(optional — assign now or later)';
+  } else {
+    titleEl.textContent = 'New sandbox';
+    descEl.textContent = 'Carve out part of the canvas for one piece of work. Only the assigned agent and you can edit inside it.';
+    hintEl.textContent = '(optional — assign now or later)';
+  }
+
+  // Tell the human what's already inside or whether this sandbox will nest inside another.
+  const notes = [];
+  if (rect) {
+    const inside = [...S.elements.values()].filter((e) => !e._draft && e.id !== opts.frameId && e.id !== opts.draftId && contains(rect, rectOf(e)));
+    if (inside.length) notes.push(`Includes ${inside.length} ${inside.length === 1 ? 'element' : 'elements'} inside`);
+    let outer = null;
+    for (const f of S.elements.values()) {
+      if (!isSandbox(f) || f._draft || f.id === opts.frameId || f.id === opts.draftId) continue;
+      if (contains(f, rect) && (!outer || f.w * f.h < outer.w * outer.h)) outer = f;
+    }
+    if (outer) notes.push(`Nested inside “${outer.text || 'Sandbox'}”`);
+  }
+  const insideBox = $('#sbDlgInside');
+  insideBox.textContent = notes.join(' · ');
+  insideBox.hidden = !notes.length;
+
+  const titleInput = $('#sbTitleInput');
+  const initialTitle = opts.title && opts.title !== 'Frame' && opts.title !== 'Sandbox' ? opts.title : '';
+  titleInput.value = initialTitle;
+  $('#sbPrompt').value = '';
+
+  const picker = $('#sbAgentPicker');
+  picker.innerHTML = '';
+  for (const name of S.launchers) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sbdlg-agent';
+    b.dataset.agent = name;
+    b.innerHTML = `${avatar(name)}<span>${esc(name)}</span>`;
+    b.onclick = () => {
+      if (sbDlgState.agent === name && !sbDlgState.requireAgent) sbDlgState.agent = null;
+      else sbDlgState.agent = name;
+      syncSbDlgUi();
+      if (sbDlgState.agent) $('#sbPrompt').focus();
+    };
+    picker.append(b);
+  }
+  syncSbDlgUi();
+  if (!sbDlg.open) sbDlg.showModal();
+  if (requireAgent && sbDlgState.agent) $('#sbPrompt').focus();
+  else titleInput.focus();
+}
+
+$('#sbModel')?.addEventListener('change', (e) => { if (sbDlgState) sbDlgState.model = e.target.value; });
+$('#sbDlgCancel')?.addEventListener('click', () => { sbDlg.close(); });
+sbDlg?.addEventListener('close', () => { clearSbDraft(); sbDlgState = null; });
+$('#sbPrompt')?.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); $('#sbDlgForm').requestSubmit(); }
+});
+$('#sbDlgForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!sbDlgState) return;
+  const st = sbDlgState;
+  const title = $('#sbTitleInput').value.trim();
+  const prompt = $('#sbPrompt').value.trim();
+  const errEl = $('#sbDlgErr');
+  if (st.requireAgent && !st.agent) {
+    errEl.textContent = 'Choose an agent for this sandbox.'; errEl.hidden = false; return;
+  }
+  if (st.agent && !prompt) {
+    errEl.textContent = 'Tell the agent what to work on in this sandbox.'; errEl.hidden = false; $('#sbPrompt').focus(); return;
+  }
+  const submit = $('#sbDlgSubmit');
+  submit.disabled = true;
+  errEl.hidden = true;
+  try {
+    await sendChain;
+    const payload = {
+      ...(st.frameId ? { frameId: st.frameId } : { x: st.x, y: st.y, w: st.w, h: st.h }),
+      ...(title ? { title } : {}),
+      ...(st.agent ? { agent: st.agent, prompt, ...(st.model ? { model: st.model } : {}) } : {}),
+      clientId: CLIENT_ID,
+    };
+    const r = await fetch(`/api/sandboxes?board=${BOARD}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then((x) => x.json()).catch((err) => ({ error: err.message }));
+    if (r.error) { errEl.textContent = r.error; errEl.hidden = false; return; }
+    clearSbDraft();
+    st.draftId = null;
+    if (r.frame) S.elements.set(r.frame.id, r.frame);
+    if (r.task) S.tasks.set(r.task.id, r.task);
+    sbDlg.close();
+    S.selection.clear();
+    renderAll();
+    renderTasks();
+    renderAgents();
+    refreshWorking();
+    queueOutline();
+    queueMinimap();
+    if (r.task) {
+      if (S.sandbox === r.sandbox) { openThread(r.task.id, false); S.sbThread = r.task.id; }
+      else toast(`Started ${r.task.agent} #${r.task.n} in “${r.frame.text || 'Sandbox'}”`, () => enterSandbox(r.sandbox));
+    } else {
+      toast(`Sandbox “${r.frame.text || 'Sandbox'}” ready`, () => enterSandbox(r.sandbox));
+    }
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 // ---------------------------------------------------------------------------- minimap
 // A small map of the whole board in the bottom-right corner: every element as a
 // coloured block and the camera's view as a rectangle. Click to centre there, drag
@@ -403,7 +747,7 @@ function renderEl(el) {
     layer.appendChild(n);
     nodes.set(el.id, n);
   }
-  n.className = `el el-${el.type}${ARTIFACT_TYPES.has(el.type) ? ' artifact' : ''}${S.editing === el.id ? ' editing' : ''}`;
+  n.className = `el el-${el.type}${ARTIFACT_TYPES.has(el.type) ? ' artifact' : ''}${S.editing === el.id ? ' editing' : ''}${sbClasses(el)}`;
   const font = fontOf(el);
   if (font === 'draw') delete n.dataset.font; else n.dataset.font = font;
   const st = n.style;
@@ -446,6 +790,7 @@ function renderEl(el) {
   badge.style.display = showBadge ? '' : 'none';
   badge.style.background = agentColor(who);
   renderTaskPill(n, el);
+  renderSandboxMeta(n, el);
 
   if (el.type === 'text') { const h = n.offsetHeight; if (h) el.h = h; }
 }
@@ -554,6 +899,15 @@ function renderSelection() {
   }
   const bar = $('#ctxbar');
   bar.hidden = !sel.length || !!S.drag || !!S.editing;
+  const sbBtn = bar.querySelector('[data-act="sandbox"]');
+  if (sbBtn) {
+    const canSandbox = sel.length === 1 && sel[0].type === 'frame' && !(sel[0].session && S.tasks.has(sel[0].session));
+    sbBtn.hidden = !canSandbox;
+    if (canSandbox) {
+      sbBtn.textContent = sel[0].sandbox ? 'Assign agent' : 'Sandbox';
+      sbBtn.title = sel[0].sandbox ? 'Assign an agent to this sandbox' : 'Turn this frame into a sandbox';
+    }
+  }
   // Font picker: only for things with text; lit when the whole selection agrees.
   const texty = sel.filter((el) => TEXT_TYPES.has(el.type));
   $('#fontpick').hidden = $('.ctxbar .fontsep').hidden = !texty.length;
@@ -564,8 +918,11 @@ function renderSelection() {
 }
 
 function renderAll() {
+  sbCache = null;
+  if (S.sandbox && !isSandbox(S.elements.get(S.sandbox))) S.sandbox = null;
   for (const [id, n] of nodes) if (!S.elements.has(id)) { n.remove(); nodes.delete(id); }
   for (const el of S.elements.values()) renderEl(el);
+  renderSandboxCovers();
   renderLines();
   renderCommentPins();
   refreshWorking();
@@ -699,6 +1056,7 @@ async function loadState() {
   S.agents = r.agents || [];
   if (r.artifactPort) S.artifactPort = r.artifactPort;
   S.tasks = new Map((r.tasks || []).map((t) => [t.id, t]));
+  S.sandbox = null; S.sbReturnCam = null;
   if (r.launchers) S.launchers = r.launchers;
   if (r.titleModels) S.titleModels = r.titleModels;
   if (r.agentAccess) S.agentAccess = r.agentAccess;
@@ -2036,6 +2394,10 @@ $('#ctxbar').onclick = (e) => {
   const ids = [...S.selection];
   if (act === 'del') deleteElements(ids);
   if (act === 'dup') duplicate(ids);
+  if (act === 'sandbox') {
+    const f = S.elements.get(ids[0]);
+    if (f?.type === 'frame') openSandboxDialog({ frameId: f.id, title: f.text, requireAgent: !!f.sandbox });
+  }
   if (act === 'tag') openTag(ids);
   if (act === 'front') { let z = maxZ(); updateElements(ids, (el) => { el.z = ++z; }); }
   if (act === 'back') { let z = minZ(); updateElements(ids, (el) => { el.z = --z; }); }
@@ -2227,6 +2589,18 @@ stage.addEventListener('pointerdown', (e) => {
   if (pin) { e.stopPropagation(); openCommentPopover(pin.dataset.task); return; }
   const pill = e.target.closest('.taskpill');
   if (pill) { pill.click(); return; } // opens comment popover or session thread
+  const sbcard = e.target.closest('.sbcard');
+  if (sbcard && e.button === 0 && S.tool === 'select' && !e.shiftKey) {
+    e.stopPropagation();
+    const id = sbcard.closest('.sbcover').dataset.sbId;
+    if (e.target.closest('.sbx-assign')) {
+      const f = S.elements.get(id);
+      if (f) openSandboxDialog({ frameId: f.id, title: f.text, requireAgent: true });
+    } else {
+      enterSandbox(id);
+    }
+    return;
+  }
   // Media controls are interactive: clicking them selects the element but doesn't drag it.
   const media = e.target.closest('video, audio');
   if (media && !stage.classList.contains('passive') && S.tool === 'select') {
@@ -2276,6 +2650,12 @@ stage.addEventListener('pointerdown', (e) => {
     const el = newEl(t, { x: w.x, y: w.y, w: 1, h: 1, color: 'white', ...(t === 'frame' ? { text: 'Frame' } : {}) });
     S.elements.set(el.id, el);
     S.drag = { kind: 'create', id: el.id, start: w };
+    return;
+  }
+  if (t === 'sandbox') {
+    const el = newEl('frame', { x: w.x, y: w.y, w: 1, h: 1, color: 'white', text: 'Sandbox', sandbox: true, _draft: true });
+    S.elements.set(el.id, el);
+    S.drag = { kind: 'create-sandbox', id: el.id, start: w };
     return;
   }
   if (t === 'arrow') {
@@ -2378,7 +2758,7 @@ stage.addEventListener('pointermove', (e) => {
     } else {
       el.x = nx; el.y = ny; el.w = nw; el.h = nh;
     }
-  } else if (d.kind === 'create') {
+  } else if (d.kind === 'create' || d.kind === 'create-sandbox') {
     const el = S.elements.get(d.id);
     el.x = Math.min(d.start.x, w.x); el.y = Math.min(d.start.y, w.y);
     el.w = Math.abs(w.x - d.start.x); el.h = Math.abs(w.y - d.start.y);
@@ -2445,6 +2825,17 @@ stage.addEventListener('pointerup', (e) => {
     S.elements.delete(el.id);
     addElements([el]);
     setTool('select');
+  } else if (d.kind === 'create-sandbox') {
+    const el = S.elements.get(d.id);
+    if (el.w < 8 && el.h < 8) {
+      el.w = 900; el.h = 600; el.x = d.start.x; el.y = d.start.y;
+    } else {
+      el.w = Math.max(240, el.w); el.h = Math.max(180, el.h);
+    }
+    for (const k of ['x', 'y', 'w', 'h']) el[k] = Math.round(el[k]);
+    setTool('select');
+    renderAll();
+    openSandboxDialog({ x: el.x, y: el.y, w: el.w, h: el.h, draftId: el.id });
   } else if (d.kind === 'arrow') {
     const el = S.elements.get(d.id);
     const target = elementAt(e.clientX, e.clientY, el.id);
@@ -2508,7 +2899,7 @@ stage.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 // ---------------------------------------------------------------------------- keyboard
-const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', d: 'pen', k: 'highlight', e: 'eraser', f: 'frame', c: 'comment' };
+const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', d: 'pen', k: 'highlight', e: 'eraser', f: 'frame', s: 'sandbox', c: 'comment' };
 addEventListener('keydown', (e) => {
   if (typeof handleCtxMenuKey === 'function' && handleCtxMenuKey(e)) return;
   if (S.editing || e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], dialog')) return;
@@ -2526,7 +2917,7 @@ addEventListener('keydown', (e) => {
   if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) { fitTo(boundsOf([...S.elements.values()])); return; }
   if (e.key === '@' || (e.shiftKey && e.code === 'Digit2')) { e.preventDefault(); openTag([...S.selection]); return; }
   if ((e.key === 'Backspace' || e.key === 'Delete') && S.selection.size) { e.preventDefault(); deleteElements([...S.selection]); return; }
-  if (e.key === 'Escape') { if (closeChatPopovers()) return; if (agentsPopOpen) { closeAgentsPop(); return; } S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
+  if (e.key === 'Escape') { if (closeChatPopovers()) return; if (agentsPopOpen) { closeAgentsPop(); return; } if (S.sandbox && !S.selection.size) { exitSandbox(); return; } S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
   if (e.key === 'Enter' && S.selection.size === 1) { e.preventDefault(); startEdit([...S.selection][0]); return; }
   if (e.key.startsWith('Arrow') && S.selection.size) {
     e.preventDefault();
@@ -3483,6 +3874,7 @@ function onTask(task, created) {
   renderAgents();
   renderCommentPins();
   refreshWorking();
+  if ([...S.elements.values()].some(isSandbox)) scheduleRender();
   if (S.thread === task.id) renderThread();
   else if (S.thread) { renderChatTabs(); renderChatSwitcher(); }
   if (S.commentPop?.id === task.id) renderCommentPopover();
@@ -4610,6 +5002,7 @@ const SHIFT_KBD = IS_MAC ? '⇧' : 'Shift+';
 const DEL_KBD = IS_MAC ? '⌫' : 'Del';
 const CTX_ICON = {
   ...TYPE_ICON,
+  sandbox: '<rect x="3.5" y="4.5" width="17" height="15" rx="3" stroke-dasharray="3.5 2.5"/><rect x="9.5" y="11" width="5" height="4.5" rx="1"/><path d="M10.5 11V9.5a1.5 1.5 0 013 0V11"/>',
   at: '<circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.5 6.9"/>',
   comment: '<path d="M21 11.5a8.4 8.4 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.4 8.4 0 01-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.4 8.4 0 013.8-.9h.5a8.5 8.5 0 018 8z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -4891,8 +5284,23 @@ function boardSubmenuItems(name) {
 function selectionMenuItems(ids, w) {
   const single = ids.length === 1 ? S.elements.get(ids[0]) : null;
   const canEdit = single && single.type !== 'arrow' && single.type !== 'draw';
+  const sandboxItems = single?.type === 'frame'
+    ? (isSandbox(single)
+        ? [
+            { id: 'enter-sandbox', label: 'Step into sandbox', icon: CTX_ICON.sandbox, action: () => enterSandbox(single.id) },
+            ...(!single.session || !S.tasks.has(single.session)
+              ? [{ id: 'assign-sandbox', label: 'Assign agent…', icon: CTX_ICON.at, accent: true, action: () => openSandboxDialog({ frameId: single.id, title: single.text, requireAgent: true }) }]
+              : []),
+            { sep: true },
+          ]
+        : [
+            { id: 'to-sandbox', label: 'Turn into sandbox…', icon: CTX_ICON.sandbox, accent: true, action: () => openSandboxDialog({ frameId: single.id, title: single.text }) },
+            { sep: true },
+          ])
+    : [];
   return [
     { head: single ? describe(single) : `${ids.length} elements selected` },
+    ...sandboxItems,
     tagAgentMenuItem(ids, w),
     { id: 'copy-ref', label: 'Copy reference', icon: CTX_ICON.ref, action: () => copyReference(ids) },
     { sep: true },
@@ -4923,6 +5331,7 @@ function canvasMenuItems(w) {
         { id: 'add-frame', label: 'Frame', icon: CTX_ICON.frame, kbd: 'F', action: () => addAtPoint('frame', w) },
       ],
     },
+    { id: 'add-sandbox', label: 'New sandbox…', icon: CTX_ICON.sandbox, kbd: 'S', action: () => openSandboxDialog({ x: Math.round(w.x), y: Math.round(w.y), w: 900, h: 600 }) },
     { sep: true },
     { id: 'paste', label: 'Paste here', icon: CTX_ICON.paste, kbd: `${MOD_KBD}V`, action: () => pasteAt(w) },
     { id: 'undo', label: 'Undo', icon: CTX_ICON.undo, kbd: `${MOD_KBD}Z`, disabled: !S.undo.length, action: () => undoRedo(false) },
@@ -4946,6 +5355,14 @@ stage.addEventListener('contextmenu', (e) => {
   if (e.target.closest('iframe')) return;
   e.preventDefault();
   const w = toWorld(e.clientX, e.clientY);
+  const sbCover = e.target.closest('.sbcover');
+  if (sbCover && S.elements.has(sbCover.dataset.sbId)) {
+    const sid = sbCover.dataset.sbId;
+    S.selection = new Set([sid]);
+    renderSelection(); sendPresence();
+    openCtxMenu(e.clientX, e.clientY, selectionMenuItems([sid], w));
+    return;
+  }
   const hit = elementAt(e.clientX, e.clientY);
   const selEls = [...S.selection].map((id) => S.elements.get(id)).filter(Boolean);
   const selBox = selEls.length > 1 ? boundsOf(selEls) : null;

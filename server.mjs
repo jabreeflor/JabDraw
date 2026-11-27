@@ -382,6 +382,27 @@ const server = createServer(async (req, res) => {
         limit: url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined,
       }));
     }
+    if (p === '/api/sandboxes' && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        return send(res, 200, store.createSandbox(board, {
+          x: body.x,
+          y: body.y,
+          w: body.w,
+          h: body.h,
+          title: body.title,
+          frameId: body.frameId,
+          agent: body.agent,
+          prompt: body.prompt,
+          targets: body.targets,
+          ...('model' in body ? { model: body.model } : {}),
+          access: body.access,
+          dispatch: body.dispatch !== false,
+          parentTask: body.parentTask,
+          clientId: body.clientId || null,
+        }));
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
     if (p === '/api/tasks' && req.method === 'POST') {
       const body = await readJson(req);
       try {
@@ -395,6 +416,7 @@ const server = createServer(async (req, res) => {
           ...('model' in body ? { model: body.model } : {}),
           mode: body.mode,
           anchor: body.anchor,
+          parentTask: body.parentTask,
         }));
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
