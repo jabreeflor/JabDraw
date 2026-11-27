@@ -37,7 +37,9 @@ test.describe('threads', () => {
     await expect(page.locator('#threadWho')).toContainText('claude #1');
     await expect(page.locator(`[data-id="${target.id}"]`)).toHaveClass(/working/);
     await expect(page.locator(`[data-id="${target.id}"] .taskpill`)).toContainText('claude #1 · working');
-    await expect(page.locator('.agents .agent', { hasText: 'claude' })).toContainText('1 session');
+    await expect(page.locator('#agents')).toContainText('1 working');
+    await expect(page.locator('#agents .agent[data-agent="claude"]')).toContainText('1');
+    await expect(page.locator('#agents .agent[data-agent="claude"] .av-claude img')).toBeVisible();
     await expect(thread(page).locator('.typing')).toBeVisible();
 
     // The agent's work lands on the canvas and its final message in the thread.
@@ -138,7 +140,8 @@ test.describe('threads', () => {
     for (let i = 0; i < 4; i++) ids.push((await start(request, board, 'claude', `HANG ${i}`)).id);
     await expect.poll(async () => (await session(request, board)).filter((t) => t.status === 'running').length).toBe(3);
     expect((await session(request, board)).filter((t) => t.status === 'queued').length).toBe(1);
-    await expect(page.locator('.agents .agent', { hasText: 'claude' })).toContainText('4 sessions');
+    await expect(page.locator('#agents')).toContainText('4 working');
+    await expect(page.locator('#agents .agent[data-agent="claude"]')).toContainText('4');
     expect((await session(request, board)).map((t) => t.n).sort()).toEqual([1, 2, 3, 4]);
 
     // Stopping one lets the queued one start.
@@ -298,5 +301,52 @@ test.describe('agy (Antigravity)', () => {
     await page.keyboard.press('Enter');
     await expect(agentSaid(page).last()).toContainText(`resumed ${done.sessionId}: make it bigger`, { timeout: 15_000 });
     expect((await session(request, board, s.id)).sessionId).toBe(done.sessionId);
+  });
+});
+
+test.describe('active agents bar and quick view', () => {
+  test('hides generic agent icon, shows agent logos, and gives a quick view into active work', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    // An anonymous/generic "agent" tool call must not appear in the topbar.
+    await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'from generic' }], 'agent');
+    await open(page, board);
+
+    await expect(page.locator('#agents')).toContainText('0 working');
+    await expect(page.locator('#agents .agent')).toHaveCount(0);
+    await expect(page.locator('#agents .agent[data-agent="agent"]')).toHaveCount(0);
+
+    // Start sessions across two different harnesses (claude + agy).
+    const s1 = await start(request, board, 'claude', 'HANG one');
+    const s2 = await start(request, board, 'agy', 'HANG two');
+
+    await expect(page.locator('#agents')).toContainText('2 working');
+    await expect(page.locator('#agents .agent[data-agent="claude"] .av-claude img')).toBeVisible();
+    await expect(page.locator('#agents .agent[data-agent="claude"] .agent-n')).toHaveText('1');
+    await expect(page.locator('#agents .agent[data-agent="agy"] .av-agy img')).toHaveAttribute('src', '/icons/agy.svg');
+    await expect(page.locator('#agents .agent[data-agent="agy"] .agent-n')).toHaveText('1');
+    await expect(page.locator('#agents .agent[data-agent="agent"]')).toHaveCount(0);
+
+    // Clicking the bar opens the quick view popover with both active sessions.
+    await page.locator('#agents .agents-trigger').click();
+    const pop = page.locator('#agentsPop');
+    await expect(pop).toBeVisible();
+    await expect(pop.locator('.ap-pill')).toHaveText('2 working');
+    await expect(pop.locator(`.ap-row[data-task="${s1.id}"]`)).toContainText('claude #1');
+    await expect(pop.locator(`.ap-row[data-task="${s2.id}"]`)).toContainText('agy #1');
+
+    // Escape closes the quick view.
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+
+    // Reopen and click a session row to jump straight into its thread.
+    await page.locator('#agents .agents-trigger').click();
+    await pop.locator(`.ap-row[data-task="${s1.id}"]`).click();
+    await expect(pop).toBeHidden();
+    await expect(page.locator('#threadWho')).toContainText('claude #1');
+
+    // Stopping both sessions brings the count back to 0 working while keeping logos idle.
+    await request.post(`/api/tasks/${s1.id}/cancel?board=${board}`);
+    await request.post(`/api/tasks/${s2.id}/cancel?board=${board}`);
+    await expect(page.locator('#agents')).toContainText('0 working');
   });
 });
