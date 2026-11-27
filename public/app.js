@@ -126,6 +126,8 @@ const S = {
   })(),
   lastDrawPoint: null,
   lastDrawTool: null,
+  tour: null,
+  tourState: null,
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -197,21 +199,56 @@ function clipToBox(el, p) {
   const t = Math.min((el.w / 2 + pad) / Math.abs(dx || 1e-9), (el.h / 2 + pad) / Math.abs(dy || 1e-9));
   return { x: c.x + dx * t, y: c.y + dy * t };
 }
-function arrowPoints(el) {
-  let a = endPoint(el.from), b = endPoint(el.to);
-  if (!a || !b) return null;
+function effectiveArrowBend(el) {
+  if (Number.isFinite(el.curve) && el.curve !== 0) return el.curve;
+  if (!el.from?.id || !el.to?.id || el.from.id === el.to.id) return 0;
+  const same = [];
+  let hasOpposite = false;
+  for (const o of S.elements.values()) {
+    if (o.type !== 'arrow' || !o.from?.id || !o.to?.id) continue;
+    if (o.from.id === el.from.id && o.to.id === el.to.id) same.push(o.id);
+    else if (o.from.id === el.to.id && o.to.id === el.from.id) hasOpposite = true;
+  }
+  if (!hasOpposite && same.length <= 1) return 0;
+  same.sort();
+  const idx = Math.max(0, same.indexOf(el.id));
+  if (hasOpposite) return 34 + idx * 36;
+  const mag = Math.ceil(idx / 2) * 38;
+  return idx === 0 ? 0 : (idx % 2 === 1 ? mag : -mag);
+}
+function arrowGeometry(el) {
+  const rawA = endPoint(el.from), rawB = endPoint(el.to);
+  if (!rawA || !rawB) return null;
   const fa = el.from?.id && S.elements.get(el.from.id), fb = el.to?.id && S.elements.get(el.to.id);
-  const a2 = fa ? clipToBox(fa, b) : a, b2 = fb ? clipToBox(fb, a) : b;
-  return [a2, b2];
+  const bend = effectiveArrowBend(el);
+  const dx = rawB.x - rawA.x, dy = rawB.y - rawA.y, len = Math.hypot(dx, dy);
+  if (!bend || len < 2) {
+    const a = fa ? clipToBox(fa, rawB) : rawA;
+    const b = fb ? clipToBox(fb, rawA) : rawB;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    return { a, b, ctrl: mid, mid, curved: false, d: `M${a.x},${a.y} L${b.x},${b.y}` };
+  }
+  const nx = -dy / len, ny = dx / len;
+  const ctrl = { x: (rawA.x + rawB.x) / 2 + nx * bend, y: (rawA.y + rawB.y) / 2 + ny * bend };
+  const a = fa ? clipToBox(fa, ctrl) : rawA;
+  const b = fb ? clipToBox(fb, ctrl) : rawB;
+  const mid = { x: 0.25 * a.x + 0.5 * ctrl.x + 0.25 * b.x, y: 0.25 * a.y + 0.5 * ctrl.y + 0.25 * b.y };
+  return { a, b, ctrl, mid, curved: true, d: `M${a.x},${a.y} Q${ctrl.x},${ctrl.y} ${b.x},${b.y}` };
+}
+function arrowPoints(el) {
+  const g = arrowGeometry(el);
+  return g ? [g.a, g.b] : null;
 }
 function rectOf(el) {
   if (el.type === 'draw') {
     return drawBounds(el.points);
   }
   if (el.type === 'arrow') {
-    const pts = arrowPoints(el); if (!pts) return null;
-    const [a, b] = pts;
-    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+    const g = arrowGeometry(el); if (!g) return null;
+    const xs = g.curved ? [g.a.x, g.b.x, g.mid.x] : [g.a.x, g.b.x];
+    const ys = g.curved ? [g.a.y, g.b.y, g.mid.y] : [g.a.y, g.b.y];
+    const x1 = Math.min(...xs), y1 = Math.min(...ys);
+    return { x: x1, y: y1, w: Math.max(...xs) - x1, h: Math.max(...ys) - y1 };
   }
   return { x: el.x, y: el.y, w: el.w, h: el.h };
 }
@@ -602,9 +639,9 @@ function paintMinimapBase(m) {
   for (const e of els) {
     ctx.globalAlpha = 1;
     if (e.type === 'arrow' || e.type === 'draw') {
-      const pts = e.type === 'draw' ? e.points.map(([x, y]) => ({ x, y })) : arrowPoints(e); if (!pts?.length) continue;
-      ctx.beginPath(); pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](m.x(p.x), m.y(p.y)));
       if (e.type === 'draw') {
+        const pts = e.points.map(([x, y]) => ({ x, y })); if (!pts?.length) continue;
+        ctx.beginPath(); pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](m.x(p.x), m.y(p.y)));
         const hl = isHighlight(e);
         const col = hl ? (HIGHLIGHT_INK[e.color] || INK[e.color] || e.color || HIGHLIGHT_INK.yellow) : (e.color && e.color !== 'black' ? ink(e.color, inkC) : inkC);
         ctx.globalAlpha = Math.max(0.3, drawOpacityOf(e) * (hl ? 0.7 : 0.85));
@@ -613,6 +650,11 @@ function paintMinimapBase(m) {
         ctx.lineJoin = 'round';
         ctx.lineWidth = Math.max(1, strokeSizeOf(e) * m.k);
       } else {
+        const g = arrowGeometry(e); if (!g) continue;
+        ctx.beginPath();
+        ctx.moveTo(m.x(g.a.x), m.y(g.a.y));
+        if (g.curved) ctx.quadraticCurveTo(m.x(g.ctrl.x), m.y(g.ctrl.y), m.x(g.b.x), m.y(g.b.y));
+        else ctx.lineTo(m.x(g.b.x), m.y(g.b.y));
         ctx.globalAlpha = 0.35; ctx.strokeStyle = inkC; ctx.lineWidth = 1;
       }
       ctx.stroke();
@@ -747,7 +789,9 @@ function renderEl(el) {
     layer.appendChild(n);
     nodes.set(el.id, n);
   }
-  n.className = `el el-${el.type}${ARTIFACT_TYPES.has(el.type) ? ' artifact' : ''}${S.editing === el.id ? ' editing' : ''}${sbClasses(el)}`;
+  const hasStep = el.step != null && String(el.step).trim() !== '';
+  const isTourEl = !!(S.tourState?.active && currentTourIds().has(el.id));
+  n.className = `el el-${el.type}${ARTIFACT_TYPES.has(el.type) ? ' artifact' : ''}${S.editing === el.id ? ' editing' : ''}${hasStep ? ' has-step' : ''}${isTourEl ? ' tour-active' : ''}${sbClasses(el)}`;
   const font = fontOf(el);
   if (font === 'draw') delete n.dataset.font; else n.dataset.font = font;
   const st = n.style;
@@ -789,6 +833,23 @@ function renderEl(el) {
   if (badge._who !== who) { badge._who = who; badge.innerHTML = showBadge ? `${avatar(who)}${esc(who)}` : ''; }
   badge.style.display = showBadge ? '' : 'none';
   badge.style.background = agentColor(who);
+
+  let stepEl = n.querySelector(':scope > .step-badge');
+  if (hasStep) {
+    const labelStr = String(el.step).trim();
+    if (!stepEl) {
+      stepEl = document.createElement('button');
+      stepEl.type = 'button';
+      stepEl.className = 'step-badge';
+      n.appendChild(stepEl);
+    }
+    stepEl.dataset.stepId = el.id;
+    stepEl.textContent = labelStr;
+    stepEl.classList.toggle('is-start', labelStr.toLowerCase() === 'start');
+    stepEl.title = `Step ${labelStr} · Click to open guided tour here`;
+  } else if (stepEl) {
+    stepEl.remove();
+  }
   renderTaskPill(n, el);
   renderSandboxMeta(n, el);
 
@@ -846,30 +907,65 @@ function updateLiveDrawNode(el) {
 function renderLines() {
   for (const g of [...lines.querySelectorAll('g[data-id]')]) g.remove();
   const trail = $('#eraserTrail');
+  const tourEdges = S.tourState?.active ? activeTourArrowIds() : new Set();
   const items = [...S.elements.values()].filter((e) => e.type === 'arrow' || e.type === 'draw').sort((a, b) => (a.z || 0) - (b.z || 0));
   for (const el of items) {
-    const g = svg('g', { 'data-id': el.id, class: S.selection.has(el.id) ? 'sel' : '' });
+    const cls = [S.selection.has(el.id) ? 'sel' : '', tourEdges.has(el.id) ? 'tour-edge' : ''].filter(Boolean).join(' ');
+    const g = svg('g', { 'data-id': el.id, class: cls });
     if (el.type === 'draw') {
       populateDrawGroup(g, el);
+      if (trail) lines.insertBefore(g, trail);
+      else lines.append(g);
     } else {
-      const pts = arrowPoints(el); if (!pts) continue;
-      const d = `M${pts[0].x},${pts[0].y} L${pts[1].x},${pts[1].y}`;
+      const geom = arrowGeometry(el); if (!geom) continue;
+      const d = geom.d;
       const color = ink(el.color);
       g.append(svg('path', { d, class: 'hit' }));
       const vis = svg('path', { d, class: 'vis', stroke: color, 'stroke-width': el.strokeWidth || 2 });
-      vis.setAttribute('marker-end', 'url(#head)');
+      if (el.endHead !== false) vis.setAttribute('marker-end', 'url(#head)');
+      if (el.startHead) vis.setAttribute('marker-start', 'url(#head)');
       if (el.dashed) vis.setAttribute('stroke-dasharray', '6 6');
       g.append(vis);
+      if (trail) lines.insertBefore(g, trail);
+      else lines.append(g);
       if (el.text) {
-        const [a, b] = pts;
-        const t = svg('text', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, 'text-anchor': 'middle', 'data-font': fontOf(el) });
+        const lg = svg('g', { class: 'arrow-label' });
+        const t = svg('text', {
+          x: geom.mid.x,
+          y: geom.mid.y,
+          'text-anchor': 'middle',
+          'dominant-baseline': 'central',
+          'data-font': fontOf(el),
+        });
         if (fontOf(el) !== 'draw') t.style.fontFamily = `var(--font-${fontOf(el)})`;
         t.textContent = el.text;
-        g.append(t);
+        lg.append(t);
+        g.append(lg);
+        let bw = 0, bh = 0, bx = geom.mid.x, by = geom.mid.y;
+        try {
+          const bb = t.getBBox();
+          if (bb && bb.width > 0) { bw = bb.width; bh = bb.height; bx = bb.x; by = bb.y; }
+        } catch {}
+        if (!bw) {
+          bw = Math.max(24, el.text.length * 7.6);
+          bh = 18;
+          bx = geom.mid.x - bw / 2;
+          by = geom.mid.y - bh / 2;
+        }
+        const padX = 8, padY = 3.5;
+        const pill = svg('rect', {
+          class: 'arrow-pill',
+          x: (bx - padX).toFixed(1),
+          y: (by - padY).toFixed(1),
+          width: (bw + padX * 2).toFixed(1),
+          height: (bh + padY * 2).toFixed(1),
+          rx: '7',
+          ry: '7',
+        });
+        if (el.color && el.color !== 'black') pill.style.stroke = color;
+        lg.insertBefore(pill, t);
       }
     }
-    if (trail) lines.insertBefore(g, trail);
-    else lines.append(g);
   }
 }
 
@@ -913,6 +1009,19 @@ function renderSelection() {
   $('#fontpick').hidden = $('.ctxbar .fontsep').hidden = !texty.length;
   const fonts = new Set(texty.map(fontOf));
   for (const b of $('#fontpick').children) b.setAttribute('aria-pressed', String(fonts.size === 1 && fonts.has(b.dataset.font)));
+
+  const arrowsOnly = sel.length > 0 && sel.every((el) => el.type === 'arrow');
+  $('#arrowStyle').hidden = $('.ctxbar .arrowsep').hidden = !arrowsOnly;
+  if (arrowsOnly) {
+    $('#arrowStyle [data-act="dashed"]').setAttribute('aria-pressed', String(sel.every((el) => !!el.dashed)));
+    $('#arrowStyle [data-act="curve"]').setAttribute('aria-pressed', String(sel.some((el) => Number.isFinite(el.curve) && el.curve !== 0)));
+  }
+  const steppable = sel.filter((el) => el.type !== 'arrow' && el.type !== 'draw');
+  $('#stepBtn').hidden = !steppable.length;
+  if (steppable.length) {
+    const allStepped = steppable.every((el) => el.step != null && String(el.step).trim() !== '');
+    $('#stepBtn').setAttribute('aria-pressed', String(allStepped));
+  }
   if (typeof renderDrawPanel === 'function') renderDrawPanel();
   if (typeof renderChatAttached === 'function') renderChatAttached();
 }
@@ -929,6 +1038,7 @@ function renderAll() {
   for (const id of [...S.selection]) if (!S.elements.has(id)) S.selection.delete(id);
   renderSelection();
   positionCommentPopover();
+  if (typeof syncTourUi === 'function') syncTourUi();
 }
 let rafPending = false;
 function scheduleRender() {
@@ -1052,6 +1162,7 @@ function sendPresence() {
 async function loadState() {
   const r = await fetch(`/api/state?board=${BOARD}`).then((x) => x.json());
   S.elements = new Map(r.elements.map((e) => [e.id, e]));
+  S.tour = r.tour || null;
   S.version = r.version;
   S.agents = r.agents || [];
   if (r.artifactPort) S.artifactPort = r.artifactPort;
@@ -1090,6 +1201,8 @@ function connect() {
     } else if (ev.type === 'focus') {
       const els = ev.ids.map((id) => S.elements.get(id)).filter(Boolean);
       if (els.length) { fitTo(boundsOf(els), 1.25); setTimeout(() => flash(ev.ids, ev.author), 400); toast(`${ev.author} wants you to look at this`); }
+    } else if (ev.type === 'tour') {
+      if (typeof onTourEvent === 'function') onTourEvent(ev.tour || null, !!ev.start, ev.author);
     } else if (ev.type === 'agents') { S.agents = ev.agents; renderAgents(); }
     else if (ev.type === 'settings') {
       if (ev.agentAccess) S.agentAccess = ev.agentAccess;
@@ -2059,7 +2172,7 @@ function renderOutline() {
   const els = all.filter((e) => !(e.type === 'arrow' || e.type === 'draw') || e.text || showLines);
   const working = SBF.recent || SBF.open ? workingMap() : new Map();
   const minute = SBF.recent || SBF.open ? Math.floor(Date.now() / 60000) : 0;
-  const sig = `${q}|${JSON.stringify(SBF)}|${minute}|${[...working.keys()].join(',')}|${[...S.selection].join(',')}|${all.map((e) => `${e.id}:${e.type}:${e.author || ''}:${e.editedBy || ''}:${e.updatedAt || 0}:${e.color || ''}:${e.fontSize || ''}:${e.text || ''}:${e.from?.id || ''}>${e.to?.id || ''}:${e.x | 0},${e.y | 0},${e.w | 0},${e.h | 0}`).join(';')}`;
+  const sig = `${q}|${JSON.stringify(SBF)}|${minute}|${[...working.keys()].join(',')}|${[...S.selection].join(',')}|${all.map((e) => `${e.id}:${e.type}:${e.author || ''}:${e.editedBy || ''}:${e.updatedAt || 0}:${e.color || ''}:${e.fontSize || ''}:${e.step ?? ''}:${e.text || ''}:${e.from?.id || ''}>${e.to?.id || ''}:${e.x | 0},${e.y | 0},${e.w | 0},${e.h | 0}`).join(';')}`;
   if (sig === outlineSig) return;
   outlineSig = sig;
   const nActive = activeFilterCount();
@@ -2082,13 +2195,19 @@ function renderOutline() {
   const cls = (e, base) => `dl ${base}${filtering && !match(e) ? ' ctx' : ''}${S.selection.has(e.id) ? ' sel' : ''}${e.id === docHover ? ' hover' : ''}`;
   const attrs = (e, base) => `class="${cls(e, base)}" data-id="${esc(e.id)}" data-type="${e.type}"`;
   const md = [];
+  const stepChip = (e) => {
+    if (e.step == null || String(e.step).trim() === '') return '';
+    const s = String(e.step).trim();
+    return `<span class="doc-step${s.toLowerCase() === 'start' ? ' is-start' : ''}">${esc(s)}</span>`;
+  };
+  const stepPrefix = (e) => (e.step != null && String(e.step).trim() !== '' ? `[${String(e.step).trim()}] ` : '');
   const bullets = (nodes, depth) => {
     const shown = nodes.filter(visible); if (!shown.length) return '';
     return `<ul>${shown.map((n) => {
       const first = firstOf(n.el), rest = clip(restOf(n.el), 90);
-      md.push(`${'  '.repeat(depth)}- **${first}**${restOf(n.el) ? ` ${restOf(n.el)}` : ''}`);
+      md.push(`${'  '.repeat(depth)}- **${stepPrefix(n.el)}${first}**${restOf(n.el) ? ` ${restOf(n.el)}` : ''}`);
       const icon = n.el.type === 'note' ? '' : `<svg viewBox="0 0 24 24">${TYPE_ICON[n.el.type] || TYPE_ICON.rect}</svg>`;
-      return `<li><div ${attrs(n.el, 'doc-li')} title="${esc(n.el.text || first)}">${icon}<span class="tx"><b>${esc(first)}</b>${rest ? ` <span class="rest">${esc(rest)}</span>` : ''}</span></div>${bullets(n.kids, depth + 1)}</li>`;
+      return `<li><div ${attrs(n.el, 'doc-li')} title="${esc(n.el.text || first)}">${stepChip(n.el)}${icon}<span class="tx"><b>${esc(first)}</b>${rest ? ` <span class="rest">${esc(rest)}</span>` : ''}</span></div>${bullets(n.kids, depth + 1)}</li>`;
     }).join('')}</ul>`;
   };
   let html = '';
@@ -2112,9 +2231,9 @@ function renderOutline() {
     }
     const mark = e.type === 'text' ? '' : docMark(e);
     const count = e.type === 'frame' ? `<span class="meta">${n.kids.length}</span>` : '';
-    html += `<section class="doc-sec"><div ${attrs(e, `doc-h${e.type === 'text' ? ' doc-h-text' : ''}`)}><div class="hd">${mark}<b>${esc(first)}</b>${count}</div>${rest ? `<p>${esc(clip(rest, 160))}</p>` : ''}</div>`;
+    html += `<section class="doc-sec"><div ${attrs(e, `doc-h${e.type === 'text' ? ' doc-h-text' : ''}`)}><div class="hd">${stepChip(e)}${mark}<b>${esc(first)}</b>${count}</div>${rest ? `<p>${esc(clip(rest, 160))}</p>` : ''}</div>`;
     prevLine = false;
-    md.push('', `## ${first}`, ...(rest ? ['', rest] : []), '');
+    md.push('', `## ${stepPrefix(e)}${first}`, ...(rest ? ['', rest] : []), '');
     html += `${bullets(n.kids, 0)}</section>`;
   }
   docMarkdown = md.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
@@ -2399,6 +2518,39 @@ $('#ctxbar').onclick = (e) => {
     if (f?.type === 'frame') openSandboxDialog({ frameId: f.id, title: f.text, requireAgent: !!f.sandbox });
   }
   if (act === 'tag') openTag(ids);
+  if (act === 'dashed') {
+    const arrows = ids.filter((id) => S.elements.get(id)?.type === 'arrow');
+    const allDashed = arrows.every((id) => !!S.elements.get(id)?.dashed);
+    updateElements(arrows, (el) => { if (allDashed) delete el.dashed; else el.dashed = true; });
+  }
+  if (act === 'curve') {
+    const arrows = ids.filter((id) => S.elements.get(id)?.type === 'arrow');
+    updateElements(arrows, (el) => {
+      const cur = Number.isFinite(el.curve) ? el.curve : 0;
+      if (cur === 0) el.curve = 48;
+      else if (cur > 0) el.curve = -48;
+      else delete el.curve;
+    });
+  }
+  if (act === 'step') {
+    const steppable = ids.map((id) => S.elements.get(id)).filter((el) => el && el.type !== 'arrow' && el.type !== 'draw');
+    if (!steppable.length) return;
+    const allStepped = steppable.every((el) => el.step != null && String(el.step).trim() !== '');
+    if (allStepped) {
+      updateElements(steppable.map((el) => el.id), (el) => { delete el.step; });
+    } else {
+      const selectedIds = new Set(steppable.map((el) => el.id));
+      let maxN = 0;
+      for (const el of S.elements.values()) {
+        if (selectedIds.has(el.id)) continue;
+        const n = Number(el.step);
+        if (Number.isFinite(n) && n > maxN) maxN = Math.floor(n);
+      }
+      const ordered = [...steppable].sort((a, b) => (Math.abs(a.y - b.y) > 80 ? a.y - b.y : a.x - b.x));
+      const assigns = new Map(ordered.map((el, i) => [el.id, maxN + i + 1]));
+      updateElements(ordered.map((el) => el.id), (el) => { el.step = assigns.get(el.id); });
+    }
+  }
   if (act === 'front') { let z = maxZ(); updateElements(ids, (el) => { el.z = ++z; }); }
   if (act === 'back') { let z = minZ(); updateElements(ids, (el) => { el.z = --z; }); }
   if (act === 'ask') {
@@ -2433,8 +2585,10 @@ $('#helpBtn').onclick = () => {
 
 // ---------------------------------------------------------------------------- editing
 function startEdit(id, isNew = false) {
-  const el = S.elements.get(id), n = nodes.get(id);
-  if (!el || !n || el.type === 'arrow' || el.type === 'draw') return;
+  const el = S.elements.get(id);
+  if (el?.type === 'arrow') { startEditArrow(id); return; }
+  const n = nodes.get(id);
+  if (!el || !n || el.type === 'draw') return;
   S.editing = id;
   const target = n.querySelector('.label') || n.querySelector('.content');
   const snap = snapshot([id]);
@@ -2585,6 +2739,13 @@ stage.addEventListener('pointerdown', (e) => {
   if (S.editing) return;
   const w = toWorld(e.clientX, e.clientY);
   if (e.target.closest('[data-ax]')) return; // artifact header buttons
+  const stepBadge = e.target.closest('.step-badge');
+  if (stepBadge) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof startTour === 'function') startTour({ targetId: stepBadge.dataset.stepId });
+    return;
+  }
   const pin = e.target.closest('.comment-pin');
   if (pin) { e.stopPropagation(); openCommentPopover(pin.dataset.task); return; }
   const pill = e.target.closest('.taskpill');
@@ -2917,8 +3078,25 @@ addEventListener('keydown', (e) => {
   if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) { fitTo(boundsOf([...S.elements.values()])); return; }
   if (e.key === '@' || (e.shiftKey && e.code === 'Digit2')) { e.preventDefault(); openTag([...S.selection]); return; }
   if ((e.key === 'Backspace' || e.key === 'Delete') && S.selection.size) { e.preventDefault(); deleteElements([...S.selection]); return; }
-  if (e.key === 'Escape') { if (closeChatPopovers()) return; if (agentsPopOpen) { closeAgentsPop(); return; } if (S.sandbox && !S.selection.size) { exitSandbox(); return; } S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
+  if (e.key === 'Escape') {
+    if (S.tourState?.active) { stopTour(); return; }
+    if (closeChatPopovers()) return;
+    if (agentsPopOpen) { closeAgentsPop(); return; }
+    if (S.sandbox && !S.selection.size) { exitSandbox(); return; }
+    S.selection.clear(); setTool('select'); renderSelection(); sendPresence();
+    return;
+  }
+  if (k === 'g' && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    if (S.tourState?.active) stopTour(); else startTour();
+    return;
+  }
   if (e.key === 'Enter' && S.selection.size === 1) { e.preventDefault(); startEdit([...S.selection][0]); return; }
+  if (S.tourState?.active && !S.selection.size && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    e.preventDefault();
+    goTour(S.tourState.index + (e.key === 'ArrowRight' ? 1 : -1));
+    return;
+  }
   if (e.key.startsWith('Arrow') && S.selection.size) {
     e.preventDefault();
     const step = e.shiftKey ? 10 : 1;
@@ -5459,3 +5637,325 @@ boardsPane?.addEventListener('contextmenu', (e) => {
   ];
   openCtxMenu(e.clientX, e.clientY, items);
 });
+
+// ---------------------------------------------------------------------------- inline arrow label editor
+function startEditArrow(id) {
+  const el = S.elements.get(id);
+  const geom = el && arrowGeometry(el);
+  if (!el || !geom) return;
+  const input = $('#arrowEdit');
+  if (!input) return;
+  const sx = geom.mid.x * S.cam.z + S.cam.x;
+  const sy = geom.mid.y * S.cam.z + S.cam.y;
+  S.editing = id;
+  renderSelection();
+  input.value = el.text || '';
+  input.style.left = `${Math.max(90, Math.min(innerWidth - 90, sx))}px`;
+  input.style.top = `${Math.max(40, Math.min(innerHeight - 40, sy))}px`;
+  input.hidden = false;
+  input.focus();
+  input.select();
+  const snap = snapshot([id]);
+  let finished = false;
+  const done = (cancel) => {
+    if (finished) return;
+    finished = true;
+    input.removeEventListener('blur', onBlur);
+    input.removeEventListener('keydown', onKey);
+    input.hidden = true;
+    S.editing = null;
+    const cur = S.elements.get(id);
+    if (cur && !cancel) {
+      const next = input.value.trim();
+      if (next) cur.text = next; else delete cur.text;
+      commitDiffs(snap);
+    }
+    renderAll();
+  };
+  const onBlur = () => done(false);
+  const onKey = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); done(false); }
+    else if (e.key === 'Escape') { e.preventDefault(); done(true); }
+  };
+  input.addEventListener('blur', onBlur);
+  input.addEventListener('keydown', onKey);
+}
+
+// ---------------------------------------------------------------------------- guided tour & reading order
+function stepSortKey(raw) {
+  const s = String(raw ?? '').trim();
+  const low = s.toLowerCase();
+  if (low === 'start' || low === 'intro' || low === 'begin') return [-1, 0, ''];
+  const m = /^(\d+(?:\.\d+)?)(.*)$/.exec(s);
+  if (m) return [0, Number(m[1]), m[2].trim().toLowerCase()];
+  return [1, 0, low];
+}
+function compareStepKeys(a, b) {
+  return (a[0] - b[0]) || (a[1] - b[1]) || a[2].localeCompare(b[2]);
+}
+function compareReadingPos(a, b) {
+  const ra = rectOf(a), rb = rectOf(b);
+  if (!ra || !rb) return 0;
+  if (Math.abs(ra.y - rb.y) > 90) return ra.y - rb.y;
+  return ra.x - rb.x;
+}
+function stepHeadingFor(els) {
+  const primary = els[0];
+  if (!primary) return 'Step';
+  const lines = textLines(primary);
+  return clip(lines[0] || TYPE_NAME[primary.type] || primary.type, 72);
+}
+function stepCaptionFor(els) {
+  const primary = els[0];
+  if (!primary) return '';
+  const lines = textLines(primary);
+  if (lines.length > 1) return clip(lines.slice(1).join(' '), 220);
+  if (els.length > 1) return `Showing ${els.length} grouped items.`;
+  return '';
+}
+function buildAutoTourSteps() {
+  const all = [...S.elements.values()];
+  const boxes = all.filter((e) => e.type !== 'arrow' && e.type !== 'draw');
+  if (!boxes.length) return [];
+
+  // 1. Explicit step badges take top priority.
+  const stepped = boxes.filter((e) => e.step != null && String(e.step).trim() !== '');
+  if (stepped.length) {
+    const groups = new Map();
+    for (const el of stepped) {
+      const k = String(el.step).trim();
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(el);
+    }
+    return [...groups.entries()]
+      .sort(([ka, ea], [kb, eb]) => compareStepKeys(stepSortKey(ka), stepSortKey(kb)) || compareReadingPos(ea[0], eb[0]))
+      .map(([label, els]) => {
+        els.sort(compareReadingPos);
+        return {
+          ids: els.map((e) => e.id),
+          title: `${label}. ${stepHeadingFor(els)}`,
+          caption: stepCaptionFor(els),
+        };
+      });
+  }
+
+  // 2. Follow connected arrow graph if arrows connect elements.
+  const boxMap = new Map(boxes.map((e) => [e.id, e]));
+  const arrows = all.filter((e) => e.type === 'arrow' && e.from?.id && e.to?.id && boxMap.has(e.from.id) && boxMap.has(e.to.id) && e.from.id !== e.to.id);
+  if (arrows.length) {
+    const out = new Map(), inDeg = new Map();
+    for (const a of arrows) {
+      if (!out.has(a.from.id)) out.set(a.from.id, []);
+      out.get(a.from.id).push(a);
+      inDeg.set(a.to.id, (inDeg.get(a.to.id) || 0) + 1);
+      if (!inDeg.has(a.from.id)) inDeg.set(a.from.id, 0);
+    }
+    for (const list of out.values()) list.sort((p, q) => compareReadingPos(boxMap.get(p.to.id), boxMap.get(q.to.id)));
+    const involved = [...inDeg.keys()].map((id) => boxMap.get(id)).filter(Boolean).sort(compareReadingPos);
+    const visited = new Set();
+    const order = [];
+    const visitFrom = (startId) => {
+      const queue = [startId];
+      while (queue.length) {
+        const cur = queue.shift();
+        if (visited.has(cur)) continue;
+        visited.add(cur);
+        order.push(cur);
+        for (const edge of out.get(cur) || []) {
+          if (!visited.has(edge.to.id)) queue.push(edge.to.id);
+        }
+      }
+    };
+    for (const el of involved) if ((inDeg.get(el.id) || 0) === 0 && !visited.has(el.id)) visitFrom(el.id);
+    for (const el of involved) if (!visited.has(el.id)) visitFrom(el.id);
+    return order.map((id) => {
+      const el = boxMap.get(id);
+      return { ids: [id], title: stepHeadingFor([el]), caption: stepCaptionFor([el]) };
+    });
+  }
+
+  // 3. Fallback: top-level elements (frames & loose cards) in reading order.
+  const frames = boxes.filter((e) => e.type === 'frame');
+  const top = boxes.filter((e) => !frames.some((f) => f !== e && contains(f, e) && f.w * f.h > e.w * e.h));
+  top.sort(compareReadingPos);
+  return top.map((el) => ({ ids: [el.id], title: stepHeadingFor([el]), caption: stepCaptionFor([el]) }));
+}
+
+function liveSavedTour() {
+  if (!S.tour?.steps?.length) return null;
+  const steps = S.tour.steps
+    .map((s) => ({ ...s, ids: (s.ids || []).filter((id) => S.elements.has(id)) }))
+    .filter((s) => s.ids.length);
+  if (!steps.length) return null;
+  return { ...S.tour, steps };
+}
+function currentTourIds() {
+  const st = S.tourState;
+  if (!st?.active) return new Set();
+  const step = st.steps[st.index];
+  return new Set(step?.ids || []);
+}
+function activeTourArrowIds() {
+  const st = S.tourState;
+  const set = new Set();
+  if (!st?.active) return set;
+  const cur = new Set(st.steps[st.index]?.ids || []);
+  const prev = new Set(st.steps[st.index - 1]?.ids || []);
+  const next = new Set(st.steps[st.index + 1]?.ids || []);
+  for (const el of S.elements.values()) {
+    if (el.type !== 'arrow' || !el.from?.id || !el.to?.id) continue;
+    const fromCur = cur.has(el.from.id), toCur = cur.has(el.to.id);
+    if ((prev.has(el.from.id) && toCur) || (fromCur && next.has(el.to.id)) || (fromCur && toCur)) {
+      set.add(el.id);
+    }
+  }
+  return set;
+}
+function tourTransitionHint(st) {
+  const cur = new Set(st.steps[st.index]?.ids || []);
+  const next = new Set(st.steps[st.index + 1]?.ids || []);
+  if (!next.size) return '';
+  for (const el of S.elements.values()) {
+    if (el.type === 'arrow' && el.text && cur.has(el.from?.id) && next.has(el.to?.id)) {
+      return `Next: “${el.text}” →`;
+    }
+  }
+  return '';
+}
+
+function renderTourBar() {
+  const bar = $('#tourBar'), btn = $('#tourBtn'), dot = $('#tourDot');
+  const saved = liveSavedTour();
+  const st = S.tourState;
+  const active = !!st?.active && st.steps.length > 0;
+  document.body.classList.toggle('tour-on', active);
+  btn?.setAttribute('aria-pressed', String(active));
+  if (dot) dot.hidden = !saved || active;
+  if (!bar) return;
+  bar.hidden = !active;
+  if (!active) return;
+
+  const step = st.steps[st.index] || st.steps[0];
+  const avEl = $('#tourAv');
+  if (st.author && !st.auto && !isGenericAgent(st.author)) {
+    avEl.innerHTML = avatar(st.author);
+    avEl.hidden = false;
+  } else {
+    avEl.innerHTML = '';
+    avEl.hidden = true;
+  }
+  $('#tourTitle').textContent = st.title || (st.auto ? 'Board reading flow' : 'Guided walkthrough');
+  $('#tourCount').textContent = `${st.index + 1} / ${st.steps.length}`;
+  const stepEls = step.ids.map((id) => S.elements.get(id)).filter(Boolean);
+  $('#tourStepTitle').textContent = step.title || stepHeadingFor(stepEls);
+  const cap = $('#tourCaption');
+  const capText = step.caption || '';
+  cap.textContent = capText;
+  cap.hidden = !capText;
+
+  const hint = tourTransitionHint(st);
+  const hintEl = $('#tourEdgeHint');
+  hintEl.textContent = hint;
+  hintEl.hidden = !hint;
+
+  const dots = $('#tourDots');
+  dots.innerHTML = st.steps.map((s, i) =>
+    `<button type="button" class="tour-dot-btn${i === st.index ? ' on' : ''}" data-tour-idx="${i}" role="tab" aria-selected="${i === st.index}" title="${esc(s.title || `Step ${i + 1}`)}"></button>`
+  ).join('');
+  $('#tourPrev').disabled = st.index <= 0;
+  const isLast = st.index >= st.steps.length - 1;
+  $('#tourNext').textContent = isLast ? 'Done ✓' : 'Next →';
+}
+
+function syncTourUi() {
+  if (S.tourState?.active) {
+    const st = S.tourState;
+    const valid = st.steps
+      .map((s) => ({ ...s, ids: s.ids.filter((id) => S.elements.has(id)) }))
+      .filter((s) => s.ids.length);
+    if (!valid.length) {
+      S.tourState = null;
+    } else {
+      st.steps = valid;
+      if (st.index >= valid.length) st.index = valid.length - 1;
+    }
+  }
+  renderTourBar();
+}
+
+function focusTourStep(step, animate = true) {
+  if (!step) return;
+  const els = step.ids.map((id) => S.elements.get(id)).filter(Boolean);
+  if (!els.length) return;
+  const b = boundsOf(els);
+  if (b) fitTo(b, 1.25, animate);
+}
+
+function startTour({ index = 0, focus = true, targetId = null } = {}) {
+  const saved = liveSavedTour();
+  let steps, title, author, auto;
+  if (saved && (!targetId || saved.steps.some((s) => s.ids.includes(targetId)))) {
+    steps = saved.steps;
+    title = saved.title || 'Guided walkthrough';
+    author = saved.author || null;
+    auto = false;
+  } else {
+    steps = buildAutoTourSteps();
+    title = 'Board reading flow';
+    author = null;
+    auto = true;
+  }
+  if (!steps.length) {
+    toast('Add elements to the board to start a guided tour');
+    return;
+  }
+  let idx = Math.max(0, Math.min(steps.length - 1, index));
+  if (targetId) {
+    const found = steps.findIndex((s) => s.ids.includes(targetId));
+    if (found >= 0) idx = found;
+  }
+  S.selection.clear();
+  S.tourState = { active: true, steps, index: idx, title, author, auto };
+  renderAll();
+  if (focus) focusTourStep(steps[idx], true);
+}
+
+function goTour(idx) {
+  const st = S.tourState;
+  if (!st?.active) return;
+  if (idx >= st.steps.length) { stopTour(); return; }
+  if (idx < 0) return;
+  S.selection.clear();
+  st.index = idx;
+  renderAll();
+  focusTourStep(st.steps[idx], true);
+}
+
+function stopTour() {
+  if (!S.tourState?.active) return;
+  S.tourState = null;
+  renderAll();
+}
+
+function onTourEvent(tour, start, author) {
+  S.tour = tour;
+  if (!tour) {
+    if (S.tourState?.active && !S.tourState.auto) S.tourState = null;
+    renderAll();
+    return;
+  }
+  startTour({ index: 0, focus: !!start });
+  if (!start && author && author !== 'you') {
+    toast(`${author} added a guided walkthrough (${tour.steps.length} steps)`, () => focusTourStep(S.tourState?.steps?.[0], true));
+  }
+}
+
+$('#tourBtn').onclick = () => { if (S.tourState?.active) stopTour(); else startTour(); };
+$('#tourClose').onclick = stopTour;
+$('#tourPrev').onclick = () => goTour((S.tourState?.index || 0) - 1);
+$('#tourNext').onclick = () => goTour((S.tourState?.index || 0) + 1);
+$('#tourDots').onclick = (e) => {
+  const b = e.target.closest('[data-tour-idx]');
+  if (b) goTour(Number(b.dataset.tourIdx));
+};

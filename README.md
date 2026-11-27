@@ -177,6 +177,7 @@ Agents (and you) can put anything a web page can be onto the canvas, and it stay
 | `canvas_changes` | Changes since a version, with who made each one (`you` = the human). |
 | `canvas_selection` | What the human has selected right now. "Make *this* bigger" works. |
 | `canvas_focus` | Pan the human's view to elements and flash them. |
+| `canvas_tour` | Publish or clear an interactive guided walkthrough (ordered stops with element ids and short captions). |
 | `canvas_tasks` | Your open sessions and their threads. |
 | `canvas_task_update` | Claim a session (`running`), or finish it (`done` / `failed`) with a result. |
 | `canvas_reply` | Write to the human in your thread. |
@@ -210,6 +211,7 @@ bin/jdraw.mjs help
 | Zoom | ⌘/Ctrl+scroll or pinch, ⌘+ / ⌘−, ⇧1 fit all |
 | Tag an agent | @ (or `@claude …` in a note) |
 | Tools | V select · N note · T text · R rect · O ellipse · A arrow · P pen · F frame |
+| Guided tour | G (or the tour button next to zoom) to step through agent walkthroughs, `step` badges, or arrow flows |
 | Edit | Double-click (an artifact's title to rename it) |
 | Arrange | Drag, Shift+click, marquee, arrow keys, `[` `]` back/front, ⌘D duplicate, ⌥-drag copy |
 | Media & links | Paste or drop images, video, audio; paste a URL or HTML |

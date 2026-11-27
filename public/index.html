@@ -181,6 +181,12 @@
       <button data-font="mono" title="Mono">Aa</button>
     </div>
     <span class="sep fontsep"></span>
+    <div id="arrowStyle" class="arrowstyle" role="group" aria-label="Arrow style" hidden>
+      <button data-act="dashed" title="Toggle dashed line" aria-pressed="false">Dashed</button>
+      <button data-act="curve" title="Cycle straight / curved arrow" aria-pressed="false">Curve</button>
+    </div>
+    <span class="sep arrowsep" hidden></span>
+    <button id="stepBtn" data-act="step" title="Toggle reading-order step badge">Step</button>
     <button data-act="front" title="Bring to front (])">Front</button>
     <button data-act="back" title="Send to back ([)">Back</button>
     <button data-act="sandbox" hidden title="Turn this frame into a sandbox">Sandbox</button>
@@ -279,9 +285,36 @@
     <button id="zoomLabel" title="Zoom to fit (⇧1)">100%</button>
     <button id="zoomIn" title="Zoom in (⌘+)">+</button>
     <span class="sep"></span>
+    <button id="tourBtn" class="tour-btn" title="Guided tour (G)" aria-label="Guided tour" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="6" r="2.2"/><path d="M7.2 17.2C11 16 11 8 16.8 6.8"/><path d="M14.5 5.2l2.6 1.4-1.4 2.5"/></svg>
+      <b id="tourDot" class="tour-dot" hidden></b>
+    </button>
     <button id="minimapBtn" title="Minimap" aria-label="Minimap" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M9 4.5L3.5 6.5v13l5.5-2 6 2 5.5-2v-13l-5.5 2z"/><path d="M9 4.5v13M15 6.5v13"/></svg></button>
   </div>
   <div id="minimap" class="minimap" hidden><canvas aria-label="Minimap: click or drag to move around the board"></canvas></div>
+
+  <section id="tourBar" class="tour-bar" role="region" aria-label="Guided tour" hidden>
+    <div class="tour-head">
+      <span id="tourAv" class="tour-av" hidden></span>
+      <span id="tourTitle" class="tour-title"></span>
+      <span id="tourCount" class="tour-count"></span>
+      <button id="tourClose" type="button" class="tour-x" title="Close tour (Esc)" aria-label="Close tour">✕</button>
+    </div>
+    <div class="tour-body">
+      <div id="tourStepTitle" class="tour-step-title"></div>
+      <p id="tourCaption" class="tour-caption" hidden></p>
+      <div id="tourEdgeHint" class="tour-edge-hint" hidden></div>
+    </div>
+    <div class="tour-foot">
+      <div id="tourDots" class="tour-dots" role="tablist" aria-label="Tour steps"></div>
+      <div class="tour-nav">
+        <button id="tourPrev" type="button" class="tour-nav-btn" title="Previous step (←)">← Prev</button>
+        <button id="tourNext" type="button" class="tour-nav-btn primary" title="Next step (→)">Next →</button>
+      </div>
+    </div>
+  </section>
+
+  <input id="arrowEdit" class="arrow-edit" type="text" placeholder="Arrow label…" hidden />
 
   <dialog id="help">
     <h2>Connect an agent</h2><p>Quickest: run <code>npm run connect</code> in the jdraw folder.</p>
@@ -289,7 +322,7 @@
     <pre id="helpCmds"></pre>
     <p>No MCP? Any agent with a shell can use the CLI: <code>bin/jdraw.mjs read</code></p>
     <h3>Shortcuts</h3>
-    <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · D / P draw (Shift for line) · K highlight · E eraser · F frame · S sandbox · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
+    <p class="keys">@ tag an agent (or write @claude / @codex / @pi / @opencode / @agy in a note) · V select · H / Space pan · N note · T text · R rect · O ellipse · A arrow · D / P draw (Shift for line) · K highlight · E eraser · F frame · S sandbox · G guided tour · double-click to edit (or interact with HTML) · ⌘Z / ⇧⌘Z · ⌘D duplicate · ⌫ delete · ⇧1 fit · ⌘\ sidebar · paste images</p>
     <form method="dialog"><button>Close</button></form>
   </dialog>
 

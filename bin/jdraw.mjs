@@ -14,6 +14,7 @@ Usage:
   jdraw changes <version>               What changed since a version
   jdraw selection                       What the human has selected
   jdraw focus <id> [id...]              Move the human's view to elements
+  jdraw tour '<json>' | --clear         Publish or clear an interactive guided walkthrough
   jdraw tasks [--all]                    Sessions the human started for you, with their threads
   jdraw task <id> <running|done|failed> ["result"]   Claim or finish a session
   jdraw reply <id> "<message>"           Write to the human in a session thread
@@ -51,6 +52,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--logs' || a === '--log') opts.logs = true;
   else if (a === '--limit') opts.limit = Number(argv[++i]);
   else if (a === '--all') rest.push('--all');
+  else if (a === '--clear') rest.push('--clear');
   else if (a === '--ids') opts.ids = argv[++i].split(',');
   else if (a === '-h' || a === '--help') rest.unshift('help');
   else rest.push(a);
@@ -80,6 +82,7 @@ try {
       case 'changes': out(await call('canvas_changes', { since: Number(args[0] || 0) })); break;
       case 'selection': out(await call('canvas_selection', {})); break;
       case 'focus': out(await call('canvas_focus', { ids: args })); break;
+      case 'tour': out(await call('canvas_tour', args.includes('--clear') ? { clear: true } : json(args[0]))); break;
       case 'tasks': out(await call('canvas_tasks', { all: args.includes('--all') || rest.includes('--all') })); break;
       case 'task': out(await call('canvas_task_update', { id: args[0], status: args[1], result: args.slice(2).join(' ') || undefined })); break;
       case 'reply': out(await call('canvas_reply', { id: args[0], text: args.slice(1).join(' ') })); break;

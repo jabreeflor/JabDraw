@@ -180,7 +180,7 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/state' && req.method === 'GET') {
       const b = store.board(board);
-      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), org: store.orgSnapshot(), tasks: store.taskList(b.name), ...settingsSnapshot(), artifactPort: ARTIFACT_PORT, meta: b.meta });
+      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], tour: b.tour || null, agents: store.agentList(b), boards: store.listBoards(), org: store.orgSnapshot(), tasks: store.taskList(b.name), ...settingsSnapshot(), artifactPort: ARTIFACT_PORT, meta: b.meta });
     }
     if (p === '/api/settings' && req.method === 'GET') {
       return send(res, 200, settingsSnapshot());
@@ -283,8 +283,8 @@ const server = createServer(async (req, res) => {
       if (Number(req.headers['content-length']) > BOARD_FILE_LIMIT) return send(res, 413, { error: 'Board files must be 128 MiB or smaller' });
       try {
         const bytes = await readBody(req, BOARD_FILE_LIMIT);
-        const { name, elements } = importBoardFile(JSON.parse(bytes.toString('utf8')));
-        const b = store.importBoard(name, elements);
+        const { name, elements, tour } = importBoardFile(JSON.parse(bytes.toString('utf8')));
+        const b = store.importBoard(name, elements, tour);
         broadcastAll({ type: 'boards', boards: store.listBoards(), org: store.orgSnapshot() });
         return send(res, 201, { board: b.name });
       } catch (e) { return send(res, 400, { error: e instanceof SyntaxError ? 'Board file must contain valid JSON' : e.message }); }
@@ -462,6 +462,14 @@ const server = createServer(async (req, res) => {
     if (p === '/api/presence' && req.method === 'POST') {
       store.setPresence(board, await readJson(req));
       return send(res, 200, { ok: true });
+    }
+
+    if (p === '/api/tour' && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        const tour = store.setTour(board, body.clear ? null : body, { author: 'you', start: !!body.start });
+        return send(res, 200, { ok: true, tour });
+      } catch (e) { return send(res, 400, { error: e.message }); }
     }
 
     if (p === '/api/artifact-log' && req.method === 'POST') {
