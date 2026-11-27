@@ -210,11 +210,11 @@ test.describe('sidebar rail', () => {
     await expect(page.locator('#sbTitle')).toHaveText('Sessions');
     await expect(page.locator('#feedMain')).toBeVisible();
     await expect(page.locator('#feedList')).toBeVisible();
-    await page.locator('#taskList li', { hasText: 'codex #1' }).click();
+    await page.locator('#taskList li', { hasText: 'Ask me which colour' }).click();
     await expect(page.locator('#thread')).toBeVisible();
     // Sessions list stays visible in the left sidebar while chat opens in the right-hand window.
     await expect(page.locator('#feedMain')).toBeVisible();
-    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Answer codex #1/);
+    await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Answer Ask me which colour/);
 
     // Collapsing the left sidebar keeps the standalone chat window open; closing chat hides it cleanly.
     await page.click('#sidebarClose');
@@ -225,7 +225,7 @@ test.describe('sidebar rail', () => {
     // A session pill on the canvas opens the standalone chat window directly.
     await page.locator(`[data-id="${target.id}"] .taskpill`).click();
     await expect(page.locator('#thread')).toBeVisible();
-    await expect(page.locator('#threadWho')).toContainText('codex #1');
+    await expect(page.locator('#threadWho')).toContainText('Ask me which colour');
     await page.locator('#threadInput').fill('teal');
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await session(request, board, id))?.status).toBe('done');

@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_HARNESSES, harnessArgs, config, normalizeAccess } from '../../lib/dispatch.mjs';
 import { openCodeConfig } from '../../lib/opencode.mjs';
 import { cleanTitle, resolveTitleModel, titleArgsFor, detectCodexSmallModel, detectPiSmallModel, detectOpenCodeSmallModel } from '../../lib/naming.mjs';
 import { loadSettings, saveSettings, agentAccessFor, agentAccessMap, agentModelFor, agentModelMap } from '../../lib/settings.mjs';
-import { detectClaudeModels, detectCodexModels, detectPiModels, detectOpenCodeModels, parseAgyModelsOutput, modelsForHarness } from '../../lib/models.mjs';
+import { detectClaudeModels, detectCodexModels, detectPiModels, detectOpenCodeModels, parseAgyModelsOutput, modelsForHarness, isFastModel, defaultModelForHarness } from '../../lib/models.mjs';
 import { Store } from '../../lib/store.mjs';
 
 test('normalizeAccess defaults to full and preserves valid values', () => {
@@ -122,10 +122,45 @@ test('small-model detection reads local harness configs and respects overrides',
   }
 });
 
-test('cleanTitle strips quotes, prefixes, markdown and trailing punctuation', () => {
+test('cleanTitle strips emojis, quotes, prefixes, markdown and trailing punctuation', () => {
   assert.equal(cleanTitle('"Dock Layout Prototype."'), 'Dock Layout Prototype');
   assert.equal(cleanTitle('Title: **Sidebar Filter Fix**!\nExtra line'), 'Sidebar Filter Fix');
+  assert.equal(cleanTitle('⚡ Build a short video trailer for this app ✨'), 'Build a short video trailer for this app');
   assert.equal(cleanTitle('   '), '');
+});
+
+test('default models never pick fast or title-naming models and primary agents come first', () => {
+  assert.equal(Object.keys(DEFAULT_HARNESSES)[0], 'claude');
+  assert.equal(isFastModel('haiku'), true);
+  assert.equal(isFastModel('gpt-6-luna'), true);
+  assert.equal(isFastModel('gemini-3.8-flash-low'), true);
+  assert.equal(isFastModel('ollama/gemma4:e4b'), true);
+  assert.equal(isFastModel('opencode/hy4-flash-free'), true);
+  assert.equal(isFastModel('opus'), false);
+  assert.equal(isFastModel('gpt-6.2-sol'), false);
+  assert.equal(isFastModel('gemini-4-neon-high'), false);
+  assert.equal(isFastModel('gpt-oss-120b-medium'), false);
+
+  assert.equal(defaultModelForHarness('claude', { models: ['haiku', 'opus', 'sonnet'] }, 'haiku'), 'opus');
+  assert.equal(defaultModelForHarness('codex', { models: ['gpt-6-luna', 'gpt-6.2-sol'] }, 'gpt-6-luna'), 'gpt-6.2-sol');
+  assert.equal(defaultModelForHarness('agy', { models: ['gemini-3.8-flash-low', 'gemini-4-neon-high'] }, 'gemini-3.8-flash-low'), 'gemini-4-neon-high');
+  assert.equal(defaultModelForHarness('opencode', { models: ['ollama/gemma4:e4b', 'opencode/big-pickle'] }, 'ollama/gemma4:e4b'), 'opencode/big-pickle');
+
+  for (const agent of ['claude', 'codex', 'agy', 'pi', 'opencode']) {
+    const h = DEFAULT_HARNESSES[agent];
+    const titleModel = resolveTitleModel(agent, h);
+    const def = defaultModelForHarness(agent, h, titleModel);
+    assert.ok(!isFastModel(def), `${agent} default model "${def}" must not be a fast model`);
+    assert.notEqual(def, titleModel, `${agent} default model must differ from titleModel`);
+  }
+});
+
+test('app UI files contain zero emoji characters', () => {
+  const emojiRe = /\p{Extended_Pictographic}/u;
+  for (const file of ['public/index.html', 'public/app.js', 'public/style.css', 'desktop/index.html']) {
+    const text = readFileSync(file, 'utf8');
+    assert.equal(emojiRe.test(text), false, `${file} should not contain emoji characters`);
+  }
 });
 
 test('Store supports leaving comments and routing them to agents', () => {

@@ -326,6 +326,14 @@ const server = createServer(async (req, res) => {
       try { return send(res, 200, store.updateTask(board, m[1], { resolved: body.resolved !== false })); }
       catch (e) { return send(res, 400, { error: e.message }); }
     }
+    if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/name$/)) && req.method === 'POST') {
+      const task = store.board(board).tasks.get(m[1]);
+      if (!task) return send(res, 404, { error: `Session "${m[1]}" not found` });
+      if (task.agent && task.status !== 'comment' && task.titleState !== 'named') {
+        dispatcher.nameSession(board, m[1]);
+      }
+      return send(res, 200, task);
+    }
     if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/messages$/)) && req.method === 'POST') {
       const body = await readJson(req);
       try { return send(res, 200, store.addMessage(board, m[1], { from: 'you', text: body.text })); } catch (e) { return send(res, 400, { error: e.message }); }
@@ -396,6 +404,7 @@ server.listen(PORT, HOST, () => {
   console.log(`REST tools   →  http://localhost:${PORT}/api/tools`);
   console.log(`Artifacts    →  http://localhost:${ARTIFACT_PORT}/a/<board>/<id>/  (own origin, fully interactive)`);
   warmLiveModels(dispatchConfig().harnesses, () => {
-    broadcastAll({ type: 'settings', availableModels: availableModels() });
+    const snap = settingsSnapshot();
+    broadcastAll({ type: 'settings', agentModels: snap.agentModels, availableModels: snap.availableModels });
   });
 });

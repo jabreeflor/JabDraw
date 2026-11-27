@@ -25,18 +25,22 @@ const prompt = argv[argv.length - 1];
 // Fast small-model session naming mode used by jdraw's auto-title pipeline.
 if (titleModel) {
   const rawTask = (/^Task:\s*(.+)$/m.exec(prompt) || [])[1] || prompt;
+  const delayMs = rawTask.includes('SLOW_TITLE') ? 450 : Number(process.env.JDRAW_TITLE_DELAY_MS || 0);
+  if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
   const words = rawTask
+    .replace(/\bSLOW_TITLE\b/g, ' ')
     .replace(/(^|\s)@[\w-]+/g, ' ')
     .replace(/[^a-z0-9\s]/gi, ' ')
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .slice(0, 4)
-    .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
-  const title = words.length ? words.join(' ') : 'Canvas Session';
-  if (outFile) writeFileSync(outFile, title);
-  else if (agyJson) process.stdout.write(JSON.stringify({ conversation_id: crypto.randomUUID(), status: 'SUCCESS', response: title }) + '\n');
-  else process.stdout.write(`${title}\n`);
+    .slice(0, 8);
+  const sentence = words.length
+    ? words[0][0].toUpperCase() + words[0].slice(1).toLowerCase() + (words.length > 1 ? ' ' + words.slice(1).map((w) => w.toLowerCase()).join(' ') : '')
+    : 'Canvas session';
+  if (outFile) writeFileSync(outFile, sentence);
+  else if (agyJson) process.stdout.write(JSON.stringify({ conversation_id: crypto.randomUUID(), status: 'SUCCESS', response: sentence }) + '\n');
+  else process.stdout.write(`${sentence}\n`);
   process.exit(0);
 }
 
