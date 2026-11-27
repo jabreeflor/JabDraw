@@ -830,3 +830,133 @@ test.describe('clickable links in messages', () => {
     await expect(popLinks.nth(1)).toHaveAttribute('href', 'https://example.com/spec');
   });
 });
+
+test.describe('multi-agent collaboration', () => {
+  test('tagging multiple agents in a sticky note creates one shared pin and runs them together in one thread', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+
+    // Type @claude @codex @agy in a sticky note and save as a comment first.
+    await page.keyboard.press('n');
+    await page.mouse.click(420, 260);
+    await page.keyboard.type('@claude @codex @agy COLLAB build our shared sandbox');
+    await expect(page.locator('#mentionChip')).toContainText('Start claude, codex, agy');
+    await page.locator('#mentionCommentChip').click();
+
+    const [note] = await waitForElements(request, board, 'note');
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const [saved] = await session(request, board);
+    expect(saved.status).toBe('comment');
+    expect(saved.agents).toEqual(['claude', 'codex', 'agy']);
+    expect(saved.targets).toEqual([note.id]);
+
+    // ONE multi-avatar comment pin shows all 3 agents on the note corner (no hidden overlapping pins!).
+    const pins = page.locator('#commentsLayer .comment-pin');
+    await expect(pins).toHaveCount(1);
+    await expect(pins.first()).toHaveClass(/multi/);
+    await expect(pins.first().locator('> .av-stack .av')).toHaveCount(3);
+
+    // Click the pin -> popover pre-selects all 3 agents -> route to all 3 together!
+    await pins.first().click();
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    await expect(pop.locator('.cb-token')).toHaveCount(3);
+    await pop.locator('[data-route-go]').click();
+
+    // All 3 agents run in parallel inside ONE shared thread, see each other's messages, and add notes!
+    await expect.poll(() => status(request, board, saved.id), { timeout: 20_000 }).toBe('done');
+    const done = await session(request, board, saved.id);
+    expect(done.agents).toEqual(['claude', 'codex', 'agy']);
+    expect(done.participants.claude.status).toBe('done');
+    expect(done.participants.codex.status).toBe('done');
+    expect(done.participants.agy.status).toBe('done');
+
+    // All 3 posted in the shared thread AND at least one synced with a teammate's peerMessages.
+    const speakers = new Set(done.messages.filter((m) => m.from !== 'you' && m.from !== 'system').map((m) => m.from));
+    expect([...speakers].sort()).toEqual(['agy', 'claude', 'codex']);
+    expect(done.messages.some((m) => /synced with /.test(m.text))).toBe(true);
+
+    // All 3 placed work on the canvas.
+    const notes = await waitForElements(request, board, 'note', 4);
+    const authors = new Set(notes.map((n) => n.author));
+    expect(authors.has('claude') && authors.has('codex') && authors.has('agy')).toBe(true);
+
+    // Opening the shared thread displays the collaborators roster and per-agent messages.
+    await pop.locator('[data-cpop="thread"]').click();
+    await expect(page.locator('#thread .chat-head-meta')).toContainText('claude + codex + agy');
+    await expect(page.locator('#threadRoster .roster-pill')).toHaveCount(3);
+  });
+
+  test('comment composer and comment popover allow tagging multiple agents, picking per-agent models, and inviting more agents', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Shared spec' }], 'you');
+    await open(page, board);
+
+    // 1. Open comment composer on the note and toggle BOTH claude and codex, choosing per-agent models.
+    await page.locator(`[data-id="${target.id}"]`).click();
+    await page.keyboard.press('Shift+Digit2');
+    await expect(page.locator('#tagDialog')).toBeVisible();
+    await page.locator('#tagAgents .tagagent[data-agent="claude"]').click();
+    await page.locator('#tagAgents .tagagent[data-agent="codex"]').click();
+    await expect(page.locator('#tagToken .cb-token')).toHaveCount(2);
+    await expect(page.locator('#tagModelsMulti')).toBeVisible();
+    await page.locator('[data-tag-model-agent="claude"]').selectOption('opus');
+    await page.locator('[data-tag-model-agent="codex"]').selectOption('gpt-6.2-sol');
+    await page.locator('#tagPrompt').fill('COLLAB design and implement');
+    await page.locator('#tagSend').click();
+
+    await expect(page.locator('#thread .chat-head-meta')).toContainText('claude + codex');
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const [t1] = await session(request, board);
+    await expect.poll(() => status(request, board, t1.id), { timeout: 20_000 }).toBe('done');
+    const done1 = await session(request, board, t1.id);
+    expect(done1.participants.claude.model).toBe('opus');
+    expect(done1.participants.codex.model).toBe('gpt-6.2-sol');
+    expect(done1.messages.some((m) => m.from === 'claude' && m.text.includes('[opus]'))).toBe(true);
+    expect(done1.messages.some((m) => m.from === 'codex' && m.text.includes('[gpt-6.2-sol]'))).toBe(true);
+
+    // 2. Targeted @mention reply resumes ONLY codex (runs goes 1 -> 2 for codex, stays 1 for claude).
+    await page.locator('#threadInput').fill('@codex tighten the schema');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await session(request, board, t1.id)).participants.codex.runs, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => status(request, board, t1.id), { timeout: 15_000 }).toBe('done');
+    const afterMention = await session(request, board, t1.id);
+    expect(afterMention.participants.claude.runs).toBe(1);
+    expect(afterMention.participants.codex.runs).toBe(2);
+
+    // 3. Invite @agy into the live thread via the + Agent roster button!
+    await page.locator('[data-roster-add]').click();
+    await page.locator('[data-invite-agent="agy"]').click();
+    await expect.poll(async () => (await session(request, board, t1.id)).participants?.agy?.status, { timeout: 15_000 }).toBe('done');
+    const afterInvite = await session(request, board, t1.id);
+    expect(afterInvite.agents).toEqual(['claude', 'codex', 'agy']);
+    await expect(page.locator('#threadRoster .roster-pill')).toHaveCount(3);
+
+    // 4. Open a fresh canvas comment (C), save it unrouted, then open its popover and tag MULTIPLE agents!
+    await page.locator('#threadBack').click();
+    await page.keyboard.press('c');
+    await page.mouse.click(640, 320);
+    await page.locator('#tagPrompt').fill('COLLAB review checkout flow');
+    await page.keyboard.press('Enter');
+
+    const commentPin = page.locator('#commentsLayer .comment-pin').last();
+    await expect(commentPin).toBeVisible();
+    await commentPin.click();
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    await pop.locator('[data-pick-agent="claude"]').click();
+    await pop.locator('[data-pick-agent="agy"]').click();
+    await expect(pop.locator('.cb-token')).toHaveCount(2);
+    await pop.locator('[data-route-go]').click();
+
+    await expect.poll(async () => {
+      const list = await session(request, board);
+      const t2 = list.find((s) => s.id !== t1.id);
+      return t2?.status === 'done' ? t2 : null;
+    }, { timeout: 20_000 }).not.toBeNull();
+    const t2 = (await session(request, board)).find((s) => s.id !== t1.id);
+    expect(t2.agents).toEqual(['claude', 'agy']);
+    expect(t2.participants.claude.status).toBe('done');
+    expect(t2.participants.agy.status).toBe('done');
+  });
+});

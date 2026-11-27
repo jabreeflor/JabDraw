@@ -70,9 +70,9 @@ const target = (/^- ([\w-]+) \(/m.exec(prompt) || [])[1];
 const askMatch = /^.+ asks:\n([\s\S]*?)\n\n(?:Elements they tagged:|No elements were tagged)/m.exec(prompt);
 const taskAsk = askMatch ? askMatch[1] : prompt;
 
-async function addNote(text, color = 'yellow') {
-  let x = 0, y = 0;
-  if (target) { const t = (await tool('canvas_read', { ids: [target] })).elements[0]; if (t) { x = t.x + t.w + 40; y = t.y; } }
+async function addNote(text, color = 'yellow', dy = 0) {
+  let x = 0, y = dy;
+  if (target) { const t = (await tool('canvas_read', { ids: [target] })).elements[0]; if (t) { x = t.x + t.w + 40; y = t.y + dy; } }
   return (await tool('canvas_add', { elements: [{ type: 'note', text, color, x, y }] })).added[0].id;
 }
 
@@ -103,6 +103,28 @@ if (resumed) {
   );
 } else if (taskAsk.includes('ECHO_MODEL')) {
   console.log(`model:${model || 'default'}`);
+} else if (taskAsk.includes('COLLAB')) {
+  const roles = {
+    claude: { color: 'orange', dy: 0, msg: 'Owning architecture & system boundaries for the canvas.' },
+    codex: { color: 'green', dy: 200, msg: 'Building the interactive implementation & data flow.' },
+    agy: { color: 'purple', dy: 400, msg: 'Polishing UX, spatial layout & multi-agent feedback.' },
+    pi: { color: 'blue', dy: 600, msg: 'Auditing edge cases & verifying canvas state.' },
+  };
+  const role = roles[agent] || { color: 'yellow', dy: 0, msg: `${agent} joining the collaboration.` };
+  await tool('canvas_reply', { text: `[${agent}] ${role.msg}` });
+  const heardPeers = [];
+  for (let i = 0; i < 20; i++) {
+    const r = await tool('canvas_read');
+    if (Array.isArray(r.peerMessages)) {
+      for (const pm of r.peerMessages) heardPeers.push(pm.from);
+    }
+    if (heardPeers.length > 0) break;
+    await sleep(150);
+  }
+  const peersTxt = heardPeers.length ? ` (synced with ${[...new Set(heardPeers)].join(', ')})` : '';
+  const id = await addNote(`${agent}: ${role.msg}`, role.color, role.dy);
+  await tool('canvas_focus', { ids: [id] });
+  console.log(`${agent} finished${peersTxt}${model ? ` [${model}]` : ''}`);
 } else if (taskAsk.includes('FAIL')) {
   console.error('fake agent: something broke');
   process.exit(3);

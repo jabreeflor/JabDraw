@@ -408,12 +408,14 @@ const server = createServer(async (req, res) => {
       try {
         return send(res, 200, store.createTask(board, {
           agent: body.agent,
+          agents: body.agents,
           prompt: body.prompt,
           targets: body.targets || [],
           by: 'you',
           dispatch: body.dispatch !== false,
           access: body.access,
           ...('model' in body ? { model: body.model } : {}),
+          ...('models' in body ? { models: body.models } : {}),
           mode: body.mode,
           anchor: body.anchor,
           parentTask: body.parentTask,
@@ -424,8 +426,17 @@ const server = createServer(async (req, res) => {
     if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/route$/)) && req.method === 'POST') {
       const body = await readJson(req);
       try {
-        if (dispatcher.isRunning(m[1])) return send(res, 400, { error: 'Stop this active session before routing it to another agent' });
-        return send(res, 200, store.routeTask(board, m[1], { agent: body.agent, access: body.access, ...('model' in body ? { model: body.model } : {}), dispatch: body.dispatch !== false, prompt: body.prompt }));
+        if (!body.add && dispatcher.isRunning(m[1])) return send(res, 400, { error: 'Stop this active session before routing it to another agent' });
+        return send(res, 200, store.routeTask(board, m[1], {
+          agent: body.agent,
+          agents: body.agents,
+          access: body.access,
+          ...('model' in body ? { model: body.model } : {}),
+          ...('models' in body ? { models: body.models } : {}),
+          dispatch: body.dispatch !== false,
+          prompt: body.prompt,
+          add: !!body.add,
+        }));
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/resolve$/)) && req.method === 'POST') {
@@ -455,9 +466,10 @@ const server = createServer(async (req, res) => {
       return send(res, 200, store.setMeta(board, { workdir: body.workdir || undefined }));
     }
     if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/cancel$/)) && req.method === 'POST') {
-      try { return send(res, 200, dispatcher.cancel(board, m[1])); } catch (e) { return send(res, 400, { error: e.message }); }
+      const body = await readJson(req).catch(() => ({}));
+      try { return send(res, 200, dispatcher.cancel(board, m[1], body.agent || null)); } catch (e) { return send(res, 400, { error: e.message }); }
     }
-    if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/log$/)) && req.method === 'GET') return send(res, 200, dispatcher.logOf(m[1]));
+    if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/log$/)) && req.method === 'GET') return send(res, 200, dispatcher.logOf(m[1], url.searchParams.get('agent') || null));
 
     if (p === '/api/presence' && req.method === 'POST') {
       store.setPresence(board, await readJson(req));

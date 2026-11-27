@@ -8,7 +8,8 @@ import { openCodeConfig } from '../../lib/opencode.mjs';
 import { cleanTitle, resolveTitleModel, titleArgsFor, detectCodexSmallModel, detectPiSmallModel, detectOpenCodeSmallModel } from '../../lib/naming.mjs';
 import { loadSettings, saveSettings, agentAccessFor, agentAccessMap, agentModelFor, agentModelMap } from '../../lib/settings.mjs';
 import { detectClaudeModels, detectCodexModels, detectPiModels, detectOpenCodeModels, parseAgyModelsOutput, modelsForHarness, isFastModel, defaultModelForHarness } from '../../lib/models.mjs';
-import { Store } from '../../lib/store.mjs';
+import { Store, taskAgents, deriveTaskStatus } from '../../lib/store.mjs';
+import { runTool } from '../../lib/tools.mjs';
 
 test('normalizeAccess defaults to full and preserves valid values', () => {
   assert.equal(normalizeAccess(undefined), 'full');
@@ -321,6 +322,78 @@ test('Store records explicit per-session and routed model overrides', () => {
     assert.equal(r.model, 'gpt-6.2-sol');
     const r2 = store.routeTask('main', c.id, { agent: 'agy' });
     assert.equal(r2.model, undefined);
+    store.flush();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store supports multi-agent collaborative threads, per-agent delivery, and inviting agents mid-thread', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jdraw-multi-agent-'));
+  try {
+    const store = new Store(dir);
+    // 1. Create a shared multi-agent comment with per-agent models.
+    const c = store.createTask('main', {
+      agents: ['claude', 'codex', 'agy'],
+      prompt: '@claude @codex @agy design the sandbox together',
+      mode: 'comment',
+      models: { claude: 'opus', codex: 'gpt-6.2-sol' },
+    });
+    assert.equal(c.status, 'comment');
+    assert.deepEqual(taskAgents(c), ['claude', 'codex', 'agy']);
+    assert.equal(c.participants.claude.model, 'opus');
+    assert.equal(c.participants.codex.model, 'gpt-6.2-sol');
+    assert.equal(c.participants.agy.status, 'comment');
+
+    // 2. Route the comment to all three agents together.
+    const routed = store.routeTask('main', c.id, {
+      agents: ['claude', 'codex', 'agy'],
+      models: { claude: 'sonnet', codex: 'gpt-6-astra', agy: 'gemini-4-neon-high' },
+    });
+    assert.equal(routed.status, 'queued');
+    assert.equal(routed.participants.claude.status, 'queued');
+    assert.equal(routed.participants.codex.status, 'queued');
+    assert.equal(routed.participants.agy.status, 'queued');
+    assert.equal(routed.participants.agy.model, 'gemini-4-neon-high');
+
+    // 3. Aggregate status derives cleanly from participants (waiting > running > queued > done).
+    store.updateParticipant('main', c.id, 'claude', { status: 'running', sessionId: 'sid-c', runs: 1 });
+    store.updateParticipant('main', c.id, 'codex', { status: 'running', sessionId: 'sid-x', runs: 1 });
+    store.updateParticipant('main', c.id, 'agy', { status: 'done', sessionId: 'sid-a', runs: 1 });
+    assert.equal(store.board('main').tasks.get(c.id).status, 'running');
+    store.updateParticipant('main', c.id, 'codex', { status: 'waiting' });
+    assert.equal(store.board('main').tasks.get(c.id).status, 'waiting');
+    store.updateParticipant('main', c.id, 'codex', { status: 'done' });
+    store.updateParticipant('main', c.id, 'claude', { status: 'done' });
+    assert.equal(deriveTaskStatus(store.board('main').tasks.get(c.id)), 'done');
+
+    // 4. Per-agent message delivery: claude posts a message -> codex & agy each see it independently as peerMessages.
+    store.markDelivered('main', c.id, 'claude');
+    store.markDelivered('main', c.id, 'codex');
+    store.markDelivered('main', c.id, 'agy');
+    store.addMessage('main', c.id, { from: 'claude', text: 'I built the frame layout' });
+    const codexRead = await runTool(store, 'canvas_read', { board: 'main' }, { author: 'codex', task: c.id });
+    assert.deepEqual(codexRead.peerMessages, [{ from: 'claude', text: 'I built the frame layout' }]);
+    assert.equal(codexRead.humanMessages, undefined);
+    // Reading again for codex returns no duplicate peerMessages, while agy still receives it!
+    const codexRead2 = await runTool(store, 'canvas_read', { board: 'main' }, { author: 'codex', task: c.id });
+    assert.equal(codexRead2.peerMessages, undefined);
+    const agyRead = await runTool(store, 'canvas_read', { board: 'main' }, { author: 'agy', task: c.id });
+    assert.deepEqual(agyRead.peerMessages, [{ from: 'claude', text: 'I built the frame layout' }]);
+
+    // 5. Inviting a 4th agent (pi) mid-thread preserves existing participants' sessionIds and runs.
+    const added = store.routeTask('main', c.id, { agents: ['pi'], add: true });
+    assert.deepEqual(taskAgents(added), ['claude', 'codex', 'agy', 'pi']);
+    assert.equal(added.participants.claude.sessionId, 'sid-c');
+    assert.equal(added.participants.claude.runs, 1);
+    assert.equal(added.participants.claude.status, 'done');
+    assert.equal(added.participants.pi.status, 'queued');
+    assert.equal(added.status, 'queued');
+
+    // 6. canvas_tag supports starting a multi-agent collaborative thread directly.
+    const tagRes = await runTool(store, 'canvas_tag', { board: 'main', agents: ['claude', 'codex'], prompt: 'Pair on pricing' }, { author: 'agy' });
+    assert.deepEqual(tagRes.agents, ['claude', 'codex']);
+    assert.equal(tagRes.name, 'claude + codex');
     store.flush();
   } finally {
     rmSync(dir, { recursive: true, force: true });

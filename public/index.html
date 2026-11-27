@@ -135,6 +135,7 @@
       <button id="threadLog" type="button" class="chat-more-item"><span>View raw run log</span></button>
       <button id="chatCopyMd" type="button" class="chat-more-item"><span>Copy as Markdown</span></button>
     </div>
+    <div id="threadRoster" class="chat-roster" hidden></div>
     <div id="threadCtx" class="chat-ctx" hidden></div>
     <div id="threadRoute" class="thread-route" hidden></div>
     <ol id="threadMsgs" class="msgs"></ol>
@@ -331,13 +332,14 @@
     <button id="tagClose" type="button" class="sr-only" tabindex="-1" aria-label="Close">Close</button>
     <form id="tagForm" class="cb-card">
       <div class="cb-input-row">
-        <span id="tagToken" class="cb-token" hidden></span>
-        <textarea id="tagPrompt" rows="1" placeholder="Add a comment… @ to ask an agent"></textarea>
+        <span id="tagToken" class="cb-tokens" hidden></span>
+        <textarea id="tagPrompt" rows="1" placeholder="Add a comment… @ to ask agents"></textarea>
       </div>
       <div id="tagModelRow" class="cb-model-row" hidden>
         <span class="cb-model-lbl">Model</span>
         <select id="tagModel" class="cb-model-select" aria-label="Model"></select>
       </div>
+      <div id="tagModelsMulti" class="cb-models-multi" hidden></div>
       <div class="cb-bar">
         <div id="tagAgents" class="cb-agents" role="group" aria-label="Route to agent"></div>
         <div class="cb-actions">
