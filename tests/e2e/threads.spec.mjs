@@ -102,23 +102,45 @@ test.describe('threads', () => {
     expect(after.sessionId).toBe(first.sessionId);
   });
 
-  test('the tag dialog defaults to full access and lets you pick canvas-only', async ({ page, request }, info) => {
+  test('agent permissions are configured per agent in dashboard settings, not in the inline comment composer', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
-    await page.keyboard.press('Shift+Digit2');
-    await expect(page.locator('#tagAccess')).toBeVisible();
-    await expect(page.locator('#tagAccess')).toHaveValue('full');
-    await page.locator('#tagAccess').selectOption('canvas');
-    await page.locator('.tagagent', { hasText: 'claude' }).click();
-    await page.locator('#tagPrompt').fill('Add a note');
-    await page.locator('#tagSend').click();
-    await expect.poll(async () => (await session(request, board)).length).toBe(1);
-    const [s] = await session(request, board);
-    expect(s.access).toBe('canvas');
-    await expect.poll(() => status(request, board, s.id)).toBe('done');
+    try {
+      // Inline comment composer has no modal backdrop and no access dropdown.
+      await page.keyboard.press('Shift+Digit2');
+      await expect(page.locator('#tagDialog')).toBeVisible();
+      expect(await page.locator('#tagDialog').evaluate((el) => el.tagName)).toBe('DIV');
+      await expect(page.locator('#tagDialog select[id="tagAccess"]')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#tagDialog')).toBeHidden();
+
+      // Open Agent Settings modal from the dashboard rail and restrict claude to canvas-only.
+      await page.locator('#settingsBtn').click();
+      await expect(page.locator('#settingsDialog')).toBeVisible();
+      const claudeRow = page.locator('#settingsList [data-settings-agent="claude"]');
+      await expect(claudeRow.locator('[data-access="full"]')).toHaveAttribute('aria-pressed', 'true');
+      await claudeRow.locator('[data-access="canvas"]').click();
+      await expect(claudeRow.locator('[data-access="canvas"]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(claudeRow.locator('[data-row-saved="claude"]')).toHaveClass(/show/);
+      await page.locator('#settingsDialog button', { hasText: 'Done' }).click();
+      await expect(page.locator('#settingsDialog')).toBeHidden();
+
+      // Routing to claude from the inline composer applies its saved canvas-only permission.
+      await page.keyboard.press('Shift+Digit2');
+      await page.locator('.tagagent', { hasText: 'claude' }).click();
+      await page.locator('#tagPrompt').fill('Add a note');
+      await page.locator('#tagSend').click();
+      await expect.poll(async () => (await session(request, board)).length).toBe(1);
+      const [s] = await session(request, board);
+      await expect.poll(() => status(request, board, s.id)).toBe('done');
+      const done = await session(request, board, s.id);
+      expect(done.access).toBe('canvas');
+    } finally {
+      await request.post('/api/settings', { data: { agentAccess: { claude: 'full' } } });
+    }
   });
 
-  test('the tag dialog can continue an existing session instead of starting one', async ({ page, request }, info) => {
+  test('the inline comment composer can continue an existing session instead of starting one', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
     const s = await start(request, board, 'claude', 'Add a note');
@@ -126,7 +148,7 @@ test.describe('threads', () => {
     await page.keyboard.press('Shift+Digit2');
     await page.locator('.tagagent', { hasText: 'claude' }).click();
     await page.locator('#tagSession').selectOption(s.id);
-    await expect(page.locator('#tagAccessRow')).toBeHidden();
+    await expect(page.locator('#tagComment')).toBeHidden();
     await page.locator('#tagPrompt').fill('and make it bigger');
     await page.locator('#tagSend').click();
     await expect(agentSaid(page).last()).toContainText('resumed');
@@ -301,6 +323,119 @@ test.describe('agy (Antigravity)', () => {
     await page.keyboard.press('Enter');
     await expect(agentSaid(page).last()).toContainText(`resumed ${done.sessionId}: make it bigger`, { timeout: 15_000 });
     expect((await session(request, board, s.id)).sessionId).toBe(done.sessionId);
+  });
+});
+
+test.describe('comments, routing, and small-model session naming', () => {
+  test('leaving a comment on an element drops a pin that can be routed to an agent and auto-named by its small model', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Pricing hero' }], 'you');
+    await open(page, board);
+
+    // Select element -> @ opens minimal comment bubble with no agent preselected; Enter posts a comment.
+    await page.locator(`[data-id="${target.id}"]`).click();
+    await page.keyboard.press('Shift+Digit2');
+    await expect(page.locator('#tagDialog')).toBeVisible();
+    await expect(page.locator('#tagComment')).toBeVisible();
+    await expect(page.locator('#tagSend')).toBeHidden();
+    await page.locator('#tagPrompt').fill('tighten hero spacing and contrast');
+    await page.keyboard.press('Enter');
+
+    // A Figma-style teardrop pin sits on the element; no agent has started yet.
+    const pin = page.locator('#commentsLayer .comment-pin');
+    await expect(pin).toBeVisible();
+    const [saved] = await session(request, board);
+    expect(saved.status).toBe('comment');
+    expect(saved.agent).toBeNull();
+    expect(saved.dispatch).toBe(false);
+
+    // Click the pin -> open thread card -> pick Claude avatar -> route!
+    await pin.click();
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    await pop.locator('[data-pick-agent="claude"]').click();
+    await pop.locator('[data-route-go]').click();
+
+    // Claude runs and Haiku auto-names the session.
+    await expect.poll(() => status(request, board, saved.id), { timeout: 15_000 }).toBe('done');
+    const done = await session(request, board, saved.id);
+    expect(done.agent).toBe('claude');
+    expect(done.titleState).toBe('named');
+    expect(done.titleModel).toBe('haiku');
+    expect(done.title).toBe('Tighten Hero Spacing And');
+    await expect(pop).toContainText('named by haiku');
+
+    // Sessions sidebar displays the auto-generated title + model badge.
+    await page.locator('#rail [data-section="sessions"]').click();
+    await expect(page.locator('#taskList li', { hasText: 'Tighten Hero Spacing And' })).toContainText('haiku');
+  });
+
+  test('comment tool (C) places a pin on canvas that can be routed or resolved', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+
+    // Press C to enter comment tool and click empty canvas.
+    await page.keyboard.press('c');
+    await page.mouse.click(560, 340);
+    await expect(page.locator('#tagDialog')).toBeVisible();
+    await page.locator('#tagPrompt').fill('explore onboarding checklist layout');
+    await page.keyboard.press('Enter');
+
+    const pin = page.locator('#commentsLayer .comment-pin');
+    await expect(pin).toBeVisible();
+
+    // Click pin -> pick Antigravity (agy) -> route -> auto-named by gemini-3.8-flash-low.
+    await pin.click();
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    await pop.locator('[data-pick-agent="agy"]').click();
+    await pop.locator('[data-route-go]').click();
+
+    const [saved] = await session(request, board);
+    await expect.poll(() => status(request, board, saved.id), { timeout: 15_000 }).toBe('done');
+    const done = await session(request, board, saved.id);
+    expect(done.agent).toBe('agy');
+    expect(done.titleState).toBe('named');
+    expect(done.titleModel).toBe('gemini-3.8-flash-low');
+    await expect(pop).toContainText('named by gemini-3.8-flash-low');
+
+    // Resolve hides the pin cleanly.
+    await pop.locator('[data-cpop="resolve"]').click();
+    await expect(pin).toBeHidden();
+    expect((await session(request, board, saved.id)).resolved).toBe(true);
+  });
+
+  test('inline @mention can be left as a comment pin instead of launching immediately', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('n');
+    await page.mouse.click(500, 300);
+    await page.keyboard.type('@codex audit navigation states');
+
+    const commentChip = page.locator('#mentionCommentChip');
+    await expect(commentChip).toBeVisible();
+    await commentChip.click();
+
+    await waitForElements(request, board, 'note');
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const [saved] = await session(request, board);
+    expect(saved.status).toBe('comment');
+    expect(saved.agent).toBe('codex');
+    expect(saved.dispatch).toBe(false);
+
+    const pin = page.locator('#commentsLayer .comment-pin');
+    await expect(pin).toBeVisible();
+    await pin.click();
+
+    // Codex is already pre-selected in the thread popover -> click send to route.
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    await pop.locator('[data-route-go]').click();
+    await expect.poll(() => status(request, board, saved.id), { timeout: 15_000 }).toBe('done');
+    const done = await session(request, board, saved.id);
+    expect(done.titleState).toBe('named');
+    expect(done.titleModel).toBe('gpt-6-luna');
+    expect(done.title).toBe('Audit Navigation States');
   });
 });
 

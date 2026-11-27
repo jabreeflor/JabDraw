@@ -8,14 +8,37 @@
 //   FAIL  -> exits with an error
 //   else  -> adds a note "fake note" next to what was tagged
 // Its final stdout is its last message in the thread, like `claude -p`.
+import { writeFileSync } from 'node:fs';
 const argv = process.argv.slice(2);
 const arg = (k) => { const i = argv.indexOf(k); return i > -1 ? argv[i + 1] : undefined; };
 const agent = arg('--agent') || process.env.JDRAW_AGENT;
 const resumed = argv.includes('--resume');
+const titleModel = arg('--title-model');
+const outFile = arg('-o');
 // --agy-json: behave like `agy -p --output-format json`: pick its own conversation id
 // (or take --conversation when resuming) and print one JSON object with the reply.
 const agyJson = argv.includes('--agy-json');
 const session = agyJson ? (arg('--conversation') || crypto.randomUUID()) : arg('--session');
+const prompt = argv[argv.length - 1];
+
+// Fast small-model session naming mode used by jdraw's auto-title pipeline.
+if (titleModel) {
+  const rawTask = (/^Task:\s*(.+)$/m.exec(prompt) || [])[1] || prompt;
+  const words = rawTask
+    .replace(/(^|\s)@[\w-]+/g, ' ')
+    .replace(/[^a-z0-9\s]/gi, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 4)
+    .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+  const title = words.length ? words.join(' ') : 'Canvas Session';
+  if (outFile) writeFileSync(outFile, title);
+  else if (agyJson) process.stdout.write(JSON.stringify({ conversation_id: crypto.randomUUID(), status: 'SUCCESS', response: title }) + '\n');
+  else process.stdout.write(`${title}\n`);
+  process.exit(0);
+}
+
 if (agyJson) {
   const lines = [];
   console.log = (...a) => lines.push(a.join(' '));
@@ -23,7 +46,6 @@ if (agyJson) {
     if (code === 0) process.stdout.write(JSON.stringify({ conversation_id: session, status: 'SUCCESS', response: lines.join('\n') + '\n', num_turns: 1 }) + '\n');
   });
 }
-const prompt = argv[argv.length - 1];
 const task = process.env.JDRAW_TASK;
 const base = process.env.JDRAW_URL;
 const board = (/board "([\w-]+)"/.exec(prompt) || [])[1];
