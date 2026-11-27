@@ -102,23 +102,45 @@ test.describe('threads', () => {
     expect(after.sessionId).toBe(first.sessionId);
   });
 
-  test('the tag dialog defaults to full access and lets you pick canvas-only', async ({ page, request }, info) => {
+  test('agent permissions are configured per agent in dashboard settings, not in the inline comment composer', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
-    await page.keyboard.press('Shift+Digit2');
-    await expect(page.locator('#tagAccess')).toBeVisible();
-    await expect(page.locator('#tagAccess')).toHaveValue('full');
-    await page.locator('#tagAccess').selectOption('canvas');
-    await page.locator('.tagagent', { hasText: 'claude' }).click();
-    await page.locator('#tagPrompt').fill('Add a note');
-    await page.locator('#tagSend').click();
-    await expect.poll(async () => (await session(request, board)).length).toBe(1);
-    const [s] = await session(request, board);
-    expect(s.access).toBe('canvas');
-    await expect.poll(() => status(request, board, s.id)).toBe('done');
+    try {
+      // Inline comment composer has no modal backdrop and no access dropdown.
+      await page.keyboard.press('Shift+Digit2');
+      await expect(page.locator('#tagDialog')).toBeVisible();
+      expect(await page.locator('#tagDialog').evaluate((el) => el.tagName)).toBe('DIV');
+      await expect(page.locator('#tagDialog select[id="tagAccess"]')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#tagDialog')).toBeHidden();
+
+      // Open Agent Settings modal from the dashboard rail and restrict claude to canvas-only.
+      await page.locator('#settingsBtn').click();
+      await expect(page.locator('#settingsDialog')).toBeVisible();
+      const claudeRow = page.locator('#settingsList [data-settings-agent="claude"]');
+      await expect(claudeRow.locator('[data-access="full"]')).toHaveAttribute('aria-pressed', 'true');
+      await claudeRow.locator('[data-access="canvas"]').click();
+      await expect(claudeRow.locator('[data-access="canvas"]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#settingsSaved')).toBeVisible();
+      await page.locator('#settingsDialog button', { hasText: 'Done' }).click();
+      await expect(page.locator('#settingsDialog')).toBeHidden();
+
+      // Routing to claude from the inline composer applies its saved canvas-only permission.
+      await page.keyboard.press('Shift+Digit2');
+      await page.locator('.tagagent', { hasText: 'claude' }).click();
+      await page.locator('#tagPrompt').fill('Add a note');
+      await page.locator('#tagSend').click();
+      await expect.poll(async () => (await session(request, board)).length).toBe(1);
+      const [s] = await session(request, board);
+      await expect.poll(() => status(request, board, s.id)).toBe('done');
+      const done = await session(request, board, s.id);
+      expect(done.access).toBe('canvas');
+    } finally {
+      await request.post('/api/settings', { data: { agentAccess: { claude: 'full' } } });
+    }
   });
 
-  test('the tag dialog can continue an existing session instead of starting one', async ({ page, request }, info) => {
+  test('the inline comment composer can continue an existing session instead of starting one', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
     const s = await start(request, board, 'claude', 'Add a note');
@@ -126,7 +148,7 @@ test.describe('threads', () => {
     await page.keyboard.press('Shift+Digit2');
     await page.locator('.tagagent', { hasText: 'claude' }).click();
     await page.locator('#tagSession').selectOption(s.id);
-    await expect(page.locator('#tagAccessRow')).toBeHidden();
+    await expect(page.locator('#tagComment')).toBeHidden();
     await page.locator('#tagPrompt').fill('and make it bigger');
     await page.locator('#tagSend').click();
     await expect(agentSaid(page).last()).toContainText('resumed');

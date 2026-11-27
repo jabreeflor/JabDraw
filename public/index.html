@@ -41,6 +41,8 @@
     <button class="rail-btn" data-section="sessions" aria-pressed="false" aria-controls="sidebar" data-tip="Sessions" aria-label="Sessions">
       <svg viewBox="0 0 24 24"><path d="M4 13.5l2.2-7.3A1.5 1.5 0 017.6 5h8.8a1.5 1.5 0 011.4 1.2l2.2 7.3V18a1.5 1.5 0 01-1.5 1.5h-13A1.5 1.5 0 014 18z"/><path d="M4 13.5h4.5l1.2 2h4.6l1.2-2H20"/></svg><b id="taskCount" class="rail-badge" hidden></b></button>
     <span class="grow"></span>
+    <button id="settingsBtn" class="rail-btn" data-tip="Agent settings" aria-label="Agent settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h.01a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.01a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
     <button id="helpBtn" class="rail-btn" data-tip="Connect an agent" aria-label="Connect an agent">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/></svg></button>
   </nav>
@@ -156,23 +158,43 @@
     <form method="dialog"><button>Close</button></form>
   </dialog>
 
-  <dialog id="tagDialog" class="tagdlg">
-    <form id="tagForm" method="dialog">
-      <h3>Tag an agent</h3>
-      <p id="tagTargets" class="muted"></p>
-      <div id="tagAgents" class="tagagents"></div>
-      <div id="tagNamingHint" class="tag-naming-hint"></div>
-      <div class="tagsession"><label for="tagSession" class="muted">Session</label><select id="tagSession"></select></div>
-      <div class="tagsession" id="tagAccessRow"><label for="tagAccess" class="muted">Access</label><select id="tagAccess"><option value="full">Full (shell, files, web)</option><option value="canvas">Canvas only (read-only)</option></select></div>
-      <textarea id="tagPrompt" rows="4" placeholder="What should it do? e.g. Turn these notes into a flow, or leave a comment to route later"></textarea>
-      <label class="muted"><input type="checkbox" id="tagRun" checked> Start it now in the background</label>
-      <div class="row">
-        <button value="cancel" formnovalidate>Cancel</button>
+  <div id="tagDialog" class="comment-composer" role="dialog" aria-label="Leave a comment" hidden>
+    <form id="tagForm">
+      <div class="cc-head">
+        <span class="cc-dot" aria-hidden="true"></span>
+        <span id="tagTargets" class="cc-target"></span>
+        <button id="tagClose" type="button" class="cc-close" title="Close (Esc)" aria-label="Close">✕</button>
+      </div>
+      <textarea id="tagPrompt" rows="3" placeholder="Leave a comment or ask an agent…"></textarea>
+      <div class="cc-agents-wrap">
+        <div id="tagAgents" class="cc-agents"></div>
+        <div id="tagNamingHint" class="tag-naming-hint"></div>
+      </div>
+      <div id="tagSessionRow" class="cc-session" hidden>
+        <label for="tagSession" class="muted">Thread</label>
+        <select id="tagSession"></select>
+      </div>
+      <div class="cc-foot">
+        <button id="tagComment" type="button" class="comment-btn" title="Pin as a comment on the canvas to route later">Leave comment</button>
         <span class="grow"></span>
-        <button id="tagComment" value="comment" class="comment-btn" title="Leave a comment pin on the canvas that you can route to any agent later">Leave as comment</button>
-        <button id="tagSend" value="send" class="primary">Send <kbd>⌘↵</kbd></button>
+        <button id="tagSend" type="submit" class="primary">Route <kbd>⌘↵</kbd></button>
       </div>
     </form>
+  </div>
+
+  <dialog id="settingsDialog" class="settingsdlg" aria-labelledby="settingsTitle">
+    <div class="settings-head">
+      <div>
+        <h3 id="settingsTitle">Agent settings</h3>
+        <p class="muted">Configure tool permissions for each agent harness. Sessions are auto-named by each harness's small model.</p>
+      </div>
+      <span id="settingsSaved" class="settings-saved" hidden>Saved</span>
+    </div>
+    <div id="settingsList" class="settings-list"></div>
+    <div class="settings-foot">
+      <span class="muted settings-note">Full allows shell, web, files &amp; canvas. Canvas only restricts edits to the board and read-only file access.</span>
+      <form method="dialog"><button class="primary">Done</button></form>
+    </div>
   </dialog>
 
   <dialog id="logDialog"><h3 id="logTitle"></h3><pre id="logBody"></pre><form method="dialog"><button>Close</button></form></dialog>

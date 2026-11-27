@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DEFAULT_HARNESSES, harnessArgs, config, normalizeAccess } from '../../lib/dispatch.mjs';
 import { openCodeConfig } from '../../lib/opencode.mjs';
 import { cleanTitle, resolveTitleModel, titleArgsFor, detectCodexSmallModel, detectPiSmallModel, detectOpenCodeSmallModel } from '../../lib/naming.mjs';
+import { loadSettings, saveSettings, agentAccessFor, agentAccessMap } from '../../lib/settings.mjs';
 import { Store } from '../../lib/store.mjs';
 
 test('normalizeAccess defaults to full and preserves valid values', () => {
@@ -159,6 +160,28 @@ test('Store supports leaving comments and routing them to agents', () => {
     assert.equal(rerouted.sessionId, undefined);
     assert.equal(rerouted.runs, 0);
     store.flush();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('settings persist per-agent access permissions cleanly', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jdraw-settings-'));
+  const file = join(dir, 'settings.json');
+  try {
+    assert.deepEqual(loadSettings(file), { agentAccess: {} });
+    assert.equal(agentAccessFor('claude', 'full', file), 'full');
+
+    saveSettings({ agentAccess: { claude: 'canvas', codex: 'full' } }, file);
+    assert.equal(agentAccessFor('claude', 'full', file), 'canvas');
+    assert.equal(agentAccessFor('codex', 'canvas', file), 'full');
+    assert.deepEqual(agentAccessMap(['claude', 'codex', 'agy'], 'full', file), {
+      claude: 'canvas',
+      codex: 'full',
+      agy: 'full',
+    });
+
+    assert.throws(() => saveSettings({ agentAccess: { claude: 'invalid' } }, file), /Invalid access mode/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
