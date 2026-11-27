@@ -72,25 +72,86 @@
         <h4>Activity</h4>
         <ol id="feedList"></ol>
       </div>
-      <section id="thread" class="thread" hidden>
-        <div class="thread-head">
-          <button id="threadBack" title="All sessions">←</button>
-          <span id="threadWho"></span>
-          <span class="grow"></span>
-          <button id="threadFocus" title="Show what it's working on">Show</button>
-          <button id="threadLog" title="Raw run log">Log</button>
-          <button id="threadStop" class="danger" title="Stop this run">Stop</button>
-          <button id="threadDelete" class="danger" title="Delete this session and its thread">Delete</button>
-        </div>
-        <div id="threadTitle" class="thread-title"></div>
-        <ol id="threadMsgs" class="msgs"></ol>
-        <form id="threadForm" class="composer">
-          <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
-          <button class="primary" title="Send (Enter)">Send</button>
-        </form>
-      </section>
     </section>
   </aside>
+
+  <aside id="thread" class="chat-win" aria-label="Agent chat" hidden>
+    <div id="chatResize" class="chat-resize" title="Drag to resize"></div>
+    <div id="chatTabs" class="chat-tabs" role="tablist" aria-label="Open chats" hidden></div>
+    <header class="chat-head">
+      <button id="threadSwitcherBtn" class="chat-session-trigger" type="button" aria-expanded="false" aria-controls="threadSwitcher" title="Switch session">
+        <span id="threadAv" class="chat-av-wrap"></span>
+        <span class="chat-head-meta">
+          <span id="threadWho" class="chat-who"></span>
+          <span id="threadTitle" class="chat-sub"></span>
+        </span>
+        <svg class="chat-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="chat-head-acts">
+        <button id="chatDockBtn" class="chat-icon-btn" type="button" title="Toggle Floating / Docked" aria-label="Toggle Floating or Docked">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+        </button>
+        <button id="chatCompactBtn" class="chat-icon-btn" type="button" title="Minimize to mini pill" aria-label="Minimize to mini pill">
+          <svg viewBox="0 0 24 24"><path d="M5 14h14M12 14v5M9 17l3 3 3-3"/></svg>
+        </button>
+        <button id="threadDelete" class="chat-icon-btn danger" type="button" title="Delete this session and its thread" aria-label="Delete session">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13a2 2 0 002 2h6a2 2 0 002-2l1-13M9 7V4h6v3"/></svg>
+        </button>
+        <button id="chatMoreBtn" class="chat-icon-btn" type="button" aria-expanded="false" aria-controls="chatMore" title="Chat options & actions" aria-label="Chat options">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button id="threadBack" class="chat-icon-btn" type="button" title="Close chat" aria-label="Close chat">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </header>
+    <div id="threadSwitcher" class="chat-pop chat-switcher" role="menu" hidden></div>
+    <div id="chatMore" class="chat-pop chat-more" role="menu" hidden>
+      <div class="chat-more-sec">Layout</div>
+      <button type="button" class="chat-more-item" data-chat-layout="floating"><span>Floating card</span><span class="chat-check"></span></button>
+      <button type="button" class="chat-more-item" data-chat-layout="docked"><span>Docked panel</span><span class="chat-check"></span></button>
+      <button type="button" class="chat-more-item" data-chat-layout="compact"><span>Mini pill</span><span class="chat-check"></span></button>
+      <div class="chat-more-sep"></div>
+      <div class="chat-more-sec">Navigation</div>
+      <button type="button" class="chat-more-item" id="chatToggleTabs"><span>Show open tabs</span><span class="chat-check"></span></button>
+      <div class="chat-more-sep"></div>
+      <button id="threadFocus" type="button" class="chat-more-item"><span>Focus linked elements</span></button>
+      <button id="threadLog" type="button" class="chat-more-item"><span>View raw run log</span></button>
+      <button id="chatCopyMd" type="button" class="chat-more-item"><span>Copy as Markdown</span></button>
+    </div>
+    <div id="threadCtx" class="chat-ctx" hidden></div>
+    <ol id="threadMsgs" class="msgs"></ol>
+    <div class="chat-composer-wrap">
+      <div id="threadSteer" class="chat-steer" hidden>
+        <span class="chat-spin" aria-hidden="true"></span>
+        <span id="threadSteerText">Working on canvas — replies steer its next step</span>
+        <button id="threadStop" type="button" class="chat-stop-btn" title="Stop this run">Stop</button>
+      </div>
+      <form id="threadForm" class="chat-composer">
+        <div id="chatAttached" class="chat-attached" hidden></div>
+        <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
+        <div class="chat-comp-foot">
+          <button id="chatAttachSel" type="button" class="chat-comp-pill" title="Attach selected canvas elements to your message">+ Selection</button>
+          <span id="chatAccessBadge" class="chat-comp-meta" hidden></span>
+          <span class="grow"></span>
+          <button class="chat-send" title="Send (Enter)">Send ↵</button>
+        </div>
+      </form>
+    </div>
+  </aside>
+
+  <div id="chatPill" class="chat-pill" role="region" aria-label="Minimized agent chat" hidden>
+    <button id="chatPillExpand" class="chat-pill-main" type="button" title="Expand chat window">
+      <span id="chatPillAv" class="chat-av-wrap"></span>
+      <span class="chat-pill-body">
+        <span class="chat-pill-top"><b id="chatPillName"></b><span id="chatPillStatus" class="status"></span></span>
+        <span id="chatPillSub" class="chat-pill-sub"></span>
+      </span>
+    </button>
+    <button id="chatPillClose" class="chat-icon-btn" type="button" title="Close chat" aria-label="Close chat">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
 
   <div id="ctxbar" class="ctxbar" hidden>
     <div id="swatches" class="swatches"></div>

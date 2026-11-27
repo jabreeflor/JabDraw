@@ -212,20 +212,19 @@ test.describe('sidebar rail', () => {
     await expect(page.locator('#feedList')).toBeVisible();
     await page.locator('#taskList li', { hasText: 'codex #1' }).click();
     await expect(page.locator('#thread')).toBeVisible();
-    await expect(page.locator('#feedMain')).toBeHidden();
+    // Sessions list stays visible in the left sidebar while chat opens in the right-hand window.
+    await expect(page.locator('#feedMain')).toBeVisible();
     await expect(page.locator('#threadInput')).toHaveAttribute('placeholder', /Answer codex #1/);
 
-    // Collapsing and reopening Sessions comes back to the same thread.
+    // Collapsing the left sidebar keeps the standalone chat window open; closing chat hides it cleanly.
     await page.click('#sidebarClose');
-    await railBtn(page, 'sessions').click();
     await expect(page.locator('#thread')).toBeVisible();
     await page.click('#threadBack');
-    await expect(page.locator('#feedMain')).toBeVisible();
+    await expect(page.locator('#thread')).toBeHidden();
 
-    // A session pill on the canvas opens its thread in the Sessions panel.
-    await page.click('#sidebarClose');
+    // A session pill on the canvas opens the standalone chat window directly.
     await page.locator(`[data-id="${target.id}"] .taskpill`).click();
-    await expect(railBtn(page, 'sessions')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#thread')).toBeVisible();
     await expect(page.locator('#threadWho')).toContainText('codex #1');
     await page.locator('#threadInput').fill('teal');
     await page.keyboard.press('Enter');

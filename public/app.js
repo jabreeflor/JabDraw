@@ -432,6 +432,7 @@ function renderSelection() {
   $('#fontpick').hidden = $('.ctxbar .fontsep').hidden = !texty.length;
   const fonts = new Set(texty.map(fontOf));
   for (const b of $('#fontpick').children) b.setAttribute('aria-pressed', String(fonts.size === 1 && fonts.has(b.dataset.font)));
+  if (typeof renderChatAttached === 'function') renderChatAttached();
 }
 
 function renderAll() {
@@ -592,7 +593,7 @@ function connect() {
     else if (ev.type === 'board-renamed' && ev.from === BOARD && ev.to) { location.search = `?board=${encodeURIComponent(ev.to)}`; }
     else if (ev.type === 'board-deleted' && ev.board === BOARD) { location.search = `?board=${encodeURIComponent(ev.next || 'main')}`; }
     else if (ev.type === 'task') onTask(ev.task, ev.created);
-    else if (ev.type === 'task-deleted') { S.tasks.delete(ev.id); if (S.thread === ev.id) { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; } renderTasks(); renderAgents(); refreshWorking(); for (const [id, n] of nodes) { const el = S.elements.get(id); if (el) renderTaskPill(n, el); } }
+    else if (ev.type === 'task-deleted') { onTaskDeleted(ev.id); }
   };
 }
 
@@ -812,7 +813,7 @@ function setSidebar(open, section = sbSection(), animate = true) {
   if (!open) return;
   if (section === 'layers') queueOutline();
   if (section === 'boards') renderSidebarBoards();
-  if (section === 'sessions') { if (S.thread && S.tasks?.has(S.thread)) renderThread(); else { renderFeed(); renderTasks(); } }
+  if (section === 'sessions') { renderFeed(); renderTasks(); }
 }
 const toggleSidebar = () => setSidebar(!sbOpen(), localStorage.getItem(SB_LAST) || sbSection());
 for (const b of document.querySelectorAll('.rail-btn[data-section]')) {
@@ -1616,7 +1617,7 @@ addEventListener('keydown', (e) => {
   if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) { fitTo(boundsOf([...S.elements.values()])); return; }
   if (e.key === '@' || (e.shiftKey && e.code === 'Digit2')) { e.preventDefault(); openTag([...S.selection]); return; }
   if ((e.key === 'Backspace' || e.key === 'Delete') && S.selection.size) { e.preventDefault(); deleteElements([...S.selection]); return; }
-  if (e.key === 'Escape') { if (agentsPopOpen) { closeAgentsPop(); return; } S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
+  if (e.key === 'Escape') { if (closeChatPopovers()) return; if (agentsPopOpen) { closeAgentsPop(); return; } S.selection.clear(); setTool('select'); renderSelection(); sendPresence(); return; }
   if (e.key === 'Enter' && S.selection.size === 1) { e.preventDefault(); startEdit([...S.selection][0]); return; }
   if (e.key.startsWith('Arrow') && S.selection.size) {
     e.preventDefault();
@@ -2093,16 +2094,34 @@ function onTask(task, created) {
   S.tasks.set(task.id, task);
   const last = task.messages[task.messages.length - 1];
   const prevLast = prev?.messages?.[prev.messages.length - 1];
-  const openHere = S.thread === task.id && sectionOpen('sessions');
+  const openHere = S.thread === task.id && chatLayout !== 'compact' && !$('#thread').hidden;
   if (last && last.id !== prevLast?.id && last.from !== 'you' && !openHere) {
-    toast(`${last.from === 'system' ? sessionName(task) : `${sessionName(task)}`}: ${last.text.replace(/\s+/g, ' ').slice(0, 100)}`, () => openThread(task.id));
+    toast(`${sessionName(task)}: ${last.text.replace(/\s+/g, ' ').slice(0, 100)}`, () => openThread(task.id));
   } else if (prev && prev.status !== task.status && task.status === 'waiting' && !openHere) toast(`${sessionName(task)} needs you`, () => openThread(task.id));
   if (created && task.by !== 'you') toast(`${task.by} started ${sessionName(task)}`, () => openThread(task.id));
   renderTasks();
   renderAgents();
   refreshWorking();
   if (S.thread === task.id) renderThread();
+  else if (S.thread) { renderChatTabs(); renderChatSwitcher(); }
   for (const id of task.targets) { const el = S.elements.get(id), n = nodes.get(id); if (el && n) renderTaskPill(n, el); }
+}
+
+function onTaskDeleted(id) {
+  S.tasks.delete(id);
+  chatOpenTabs = chatOpenTabs.filter((tid) => tid !== id);
+  if (S.thread === id) {
+    const next = chatOpenTabs.find((tid) => S.tasks.has(tid));
+    if (next) openThread(next, false);
+    else closeThread();
+  } else if (S.thread) {
+    renderChatTabs();
+    renderChatSwitcher();
+  }
+  renderTasks();
+  renderAgents();
+  refreshWorking();
+  for (const [eid, n] of nodes) { const el = S.elements.get(eid); if (el) renderTaskPill(n, el); }
 }
 
 // Latest session on an element, shown as a pill on its top-left corner.
@@ -2121,7 +2140,12 @@ function renderTaskPill(n, el) {
   pill.innerHTML = `${avatar(task.agent)}${esc(sessionName(task))} · ${STATUS[task.status]}${more}${unread(task) ? '<b class="dot"></b>' : ''}`;
 }
 
-function showTaskPanel() { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; if (!sectionOpen('sessions')) setSidebar(true, 'sessions'); renderFeed(); renderTasks(); }
+function showTaskPanel() {
+  closeThread();
+  if (!sectionOpen('sessions')) setSidebar(true, 'sessions');
+  renderFeed();
+  renderTasks();
+}
 
 function renderTasks() {
   const all = [...S.tasks.values()];
@@ -2136,7 +2160,7 @@ function renderTasks() {
   const tasks = all.sort((a, b) => (ACTIVE.includes(b.status) - ACTIVE.includes(a.status)) || b.updatedAt - a.updatedAt).slice(0, 50);
   for (const t of tasks) {
     const li = document.createElement('li');
-    li.className = `task s-${t.status}`;
+    li.className = `task s-${t.status}${S.thread === t.id ? ' active-thread' : ''}`;
     const last = [...t.messages].reverse().find((m) => m.from !== 'system') || t.messages[0];
     const u = unread(t);
     li.innerHTML = `${avatar(t.agent)}<div class="tbody"><div class="thead"><b>${esc(sessionName(t))}</b><span class="status">${STATUS[t.status] || t.status}</span>
@@ -2149,70 +2173,398 @@ function renderTasks() {
   if (!tasks.length) list.innerHTML = '<li class="muted">Select something and press @ (or write @claude in a note) to start an agent session.</li>';
 }
 
-// ---- thread view: a conversation with one agent session
+// ---- standalone redesigned chat window
+const CHAT_LAYOUT_KEY = 'jdraw:chatLayout';
+const CHAT_WIDTH_KEY = 'jdraw:chatWidth';
+const CHAT_TABS_KEY = 'jdraw:chatTabs';
+const CHAT_LAYOUTS = new Set(['floating', 'docked', 'compact']);
+
 S.thread = null;
-function openThread(id) {
-  if (!S.tasks.has(id)) return;
-  S.thread = id;
-  if (!sectionOpen('sessions')) setSidebar(true, 'sessions');
-  $('#feedMain').hidden = true;
-  $('#thread').hidden = false;
-  renderThread(true);
-  $('#threadInput').focus();
+let chatLayout = CHAT_LAYOUTS.has(localStorage.getItem(CHAT_LAYOUT_KEY)) ? localStorage.getItem(CHAT_LAYOUT_KEY) : 'floating';
+let chatExpandedLayout = chatLayout === 'docked' ? 'docked' : 'floating';
+let chatTabsOn = localStorage.getItem(CHAT_TABS_KEY) === '1';
+let chatOpenTabs = [];
+let chatAttachedIds = [];
+let chatSwitcherOpen = false;
+let chatMoreOpen = false;
+
+{
+  const savedW = Number(localStorage.getItem(CHAT_WIDTH_KEY));
+  if (savedW >= 320 && savedW <= 580) document.documentElement.style.setProperty('--chat-w', `${Math.round(savedW)}px`);
 }
+
+function closeChatPopovers() {
+  if (!chatSwitcherOpen && !chatMoreOpen) return false;
+  chatSwitcherOpen = false;
+  chatMoreOpen = false;
+  $('#threadSwitcher').hidden = true;
+  $('#chatMore').hidden = true;
+  $('#threadSwitcherBtn').setAttribute('aria-expanded', 'false');
+  $('#chatMoreBtn').setAttribute('aria-expanded', 'false');
+  return true;
+}
+
+function syncChatShell() {
+  const hasThread = !!(S.thread && S.tasks.has(S.thread));
+  const compact = hasThread && chatLayout === 'compact';
+  const expanded = hasThread && !compact;
+  $('#thread').hidden = !expanded;
+  $('#chatPill').hidden = !compact;
+  document.body.classList.toggle('chat-open', hasThread);
+  document.body.classList.toggle('chat-floating', expanded && chatLayout === 'floating');
+  document.body.classList.toggle('chat-docked', expanded && chatLayout === 'docked');
+  document.body.classList.toggle('chat-compact', compact);
+  $('#chatDockBtn').classList.toggle('on', chatLayout === 'docked');
+  $('#chatDockBtn').title = chatLayout === 'docked' ? 'Switch to Floating card' : 'Dock as right panel';
+  for (const b of document.querySelectorAll('#chatMore [data-chat-layout]')) {
+    const on = b.dataset.chatLayout === chatLayout;
+    b.querySelector('.chat-check').textContent = on ? '✓' : '';
+  }
+  const tabsCheck = $('#chatToggleTabs .chat-check');
+  if (tabsCheck) tabsCheck.textContent = chatTabsOn ? '✓' : '';
+}
+
+function setChatLayout(mode) {
+  if (!CHAT_LAYOUTS.has(mode)) return;
+  chatLayout = mode;
+  if (mode !== 'compact') chatExpandedLayout = mode;
+  localStorage.setItem(CHAT_LAYOUT_KEY, mode);
+  closeChatPopovers();
+  syncChatShell();
+  if (S.thread && S.tasks.has(S.thread)) {
+    renderChatPill();
+    if (mode !== 'compact') { renderThread(true); $('#threadInput').focus(); }
+  }
+}
+
+function closeThread() {
+  closeChatPopovers();
+  setDocHover(null);
+  S.thread = null;
+  chatAttachedIds = [];
+  syncChatShell();
+  renderTasks();
+}
+
+function openThread(id, focusInput = true) {
+  if (!S.tasks.has(id)) return;
+  if (S.thread !== id) chatAttachedIds = [];
+  S.thread = id;
+  if (!chatOpenTabs.includes(id)) chatOpenTabs.push(id);
+  if (chatLayout === 'compact') {
+    chatLayout = chatExpandedLayout;
+    localStorage.setItem(CHAT_LAYOUT_KEY, chatLayout);
+  }
+  closeChatPopovers();
+  syncChatShell();
+  renderThread(true);
+  if (focusInput) $('#threadInput').focus();
+}
+
 function md(text) {
   // Minimal, safe formatting for agent messages: code, bold, line breaks.
   return esc(text).replace(/```([\s\S]*?)```/g, (_, c) => `<pre>${c.replace(/^\w*\n/, '')}</pre>`).replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
 }
+
+function shortElLabel(el) {
+  const txt = (el.text || '').trim().split(/\r?\n/)[0];
+  return clip(txt || TYPE_NAME[el.type] || el.type, 18);
+}
+
+function elSwatchColor(el) {
+  return FILL[el.color] || INK[el.color] || el.color || '#2778C1';
+}
+
+function renderChatTabs() {
+  const bar = $('#chatTabs');
+  chatOpenTabs = chatOpenTabs.filter((id) => S.tasks.has(id));
+  if (!chatTabsOn || !chatOpenTabs.length) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = chatOpenTabs.map((id) => {
+    const t = S.tasks.get(id);
+    const on = id === S.thread;
+    return `<div class="chat-tab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-tab-id="${esc(id)}" title="${esc(t.title)}">
+      ${avatar(t.agent)}<span class="tab-lbl">${esc(sessionName(t))}</span>
+      <button type="button" class="tab-x" data-tab-close="${esc(id)}" aria-label="Close tab">×</button>
+    </div>`;
+  }).join('');
+}
+
+function renderChatSwitcher() {
+  const pop = $('#threadSwitcher');
+  if (!chatSwitcherOpen) { pop.hidden = true; return; }
+  const tasks = [...S.tasks.values()].sort((a, b) => (ACTIVE.includes(b.status) - ACTIVE.includes(a.status)) || b.updatedAt - a.updatedAt).slice(0, 30);
+  pop.innerHTML = `<div class="chat-sw-head">Board sessions (${tasks.length})</div>` +
+    tasks.map((t) => {
+      const u = unread(t);
+      const time = new Date(t.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      return `<button type="button" class="chat-sw-item${t.id === S.thread ? ' on' : ''}" data-switch-id="${esc(t.id)}">
+        ${avatar(t.agent)}
+        <span class="chat-sw-info">
+          <span class="chat-sw-row"><b>${esc(sessionName(t))}</b><span class="status s-${esc(t.status)}">${esc(STATUS[t.status] || t.status)}</span>${u ? `<span class="unread">${u}</span>` : ''}<time>${time}</time></span>
+          <span class="chat-sw-desc">${esc(t.title)}</span>
+        </span>
+      </button>`;
+    }).join('');
+  pop.hidden = false;
+}
+
+function renderChatPill() {
+  const t = S.thread && S.tasks.get(S.thread);
+  if (!t) return;
+  $('#chatPillAv').innerHTML = `${avatar(t.agent)}<span class="chat-dot s-${t.status}"></span>`;
+  $('#chatPillName').textContent = sessionName(t);
+  const st = $('#chatPillStatus');
+  st.textContent = STATUS[t.status] || t.status;
+  st.className = `status s-${t.status}`;
+  $('#chatPillSub').textContent = t.title;
+}
+
+function renderChatAttached() {
+  const wrap = $('#chatAttached');
+  const btn = $('#chatAttachSel');
+  if (!wrap || !btn) return;
+  chatAttachedIds = chatAttachedIds.filter((id) => S.elements.has(id));
+  wrap.hidden = !chatAttachedIds.length;
+  wrap.innerHTML = chatAttachedIds.map((id) => {
+    const el = S.elements.get(id);
+    return `<span class="chat-att-chip" data-el-ref="${esc(id)}">${esc(shortElLabel(el))}<button type="button" data-att-rm="${esc(id)}" aria-label="Remove">×</button></span>`;
+  }).join('');
+  const selIds = [...S.selection].filter((id) => S.elements.has(id));
+  if (selIds.length) {
+    btn.textContent = `+ Attach ${selIds.length} selected`;
+    btn.classList.add('has-sel');
+  } else {
+    btn.textContent = '+ Selection';
+    btn.classList.remove('has-sel');
+  }
+}
+
 function renderThread(scroll) {
   const t = S.tasks.get(S.thread); if (!t) return;
-  $('#threadWho').innerHTML = `${avatar(t.agent)}<b>${esc(sessionName(t))}</b><span class="status s-${t.status}">${STATUS[t.status] || t.status}</span>`;
+  $('#threadAv').innerHTML = `${avatar(t.agent)}<span class="chat-dot s-${t.status}"></span>`;
+  $('#threadWho').innerHTML = `<b>${esc(sessionName(t))}</b><span class="status s-${t.status}">${STATUS[t.status] || t.status}</span>`;
   $('#threadTitle').textContent = t.title;
-  $('#threadStop').hidden = !ACTIVE.includes(t.status);
+  $('#threadTitle').title = t.title;
   $('#threadDelete').hidden = ACTIVE.includes(t.status);
-  $('#threadFocus').hidden = !t.targets.some((id) => S.elements.has(id));
+  const liveTargets = (t.targets || []).map((id) => S.elements.get(id)).filter(Boolean);
+  $('#threadFocus').hidden = !liveTargets.length;
   $('#threadLog').hidden = !t.dispatch;
+
+  // Spatial linked elements strip
+  const ctx = $('#threadCtx');
+  if (liveTargets.length) {
+    ctx.hidden = false;
+    ctx.innerHTML = `<span class="chat-ctx-lbl">Linked</span>` +
+      liveTargets.map((el) => `<button type="button" class="chat-el-chip" data-el-ref="${esc(el.id)}" title="Click to focus · Hover to highlight"><i class="sw" style="background:${esc(elSwatchColor(el))}"></i><span>${esc(shortElLabel(el))}</span></button>`).join('') +
+      `<button type="button" class="chat-ctx-all" data-focus-all>Focus all</button>`;
+  } else {
+    ctx.hidden = true;
+    ctx.innerHTML = '';
+  }
+
+  // Messages
   const box = $('#threadMsgs');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.innerHTML = '';
-  for (const m of t.messages) {
+  const lastAiIdx = t.status === 'waiting'
+    ? t.messages.reduce((acc, m, i) => (m.from !== 'you' && m.from !== 'system' ? i : acc), -1)
+    : -1;
+  t.messages.forEach((m, i) => {
     const li = document.createElement('li');
     const who = m.from === 'you' ? 'you' : m.from === 'system' ? 'system' : 'ai';
-    li.className = `msg ${who}${m.final ? ' final' : ''}`;
-    li.innerHTML = who === 'ai'
-      ? `${avatar(m.from)}<div class="bubble">${md(m.text)}</div>`
-      : `<div class="bubble">${md(m.text)}</div>${who === 'you' && m.delivered === false && ACTIVE.includes(t.status) ? '<small class="pending">sending on its next step…</small>' : ''}`;
+    const isWaitingQ = i === lastAiIdx;
+    li.className = `msg ${who}${m.final ? ' final' : ''}${isWaitingQ ? ' waiting-q' : ''}`;
+    const time = m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    if (who === 'ai') {
+      li.innerHTML = `<div class="msg-meta">${avatar(m.from)}<b>${esc(sessionName(t))}</b>${time ? `<time>${time}</time>` : ''}<button type="button" class="msg-copy" data-copy-msg="${i}">Copy</button></div><div class="bubble">${md(m.text)}</div>`;
+    } else if (who === 'you') {
+      li.innerHTML = `<div class="msg-meta">${time ? `<time>${time}</time>` : ''}<b>You</b></div><div class="bubble">${md(m.text)}</div>${m.delivered === false && ACTIVE.includes(t.status) ? '<small class="pending">sending on its next step…</small>' : ''}`;
+    } else {
+      li.innerHTML = `<div class="bubble">${md(m.text)}</div>`;
+    }
     box.append(li);
+  });
+  if (ACTIVE.includes(t.status) && t.status !== 'waiting') {
+    box.insertAdjacentHTML('beforeend', `<li class="msg ai typing"><div class="bubble"><i></i><i></i><i></i></div></li>`);
   }
-  if (ACTIVE.includes(t.status) && t.status !== 'waiting') box.insertAdjacentHTML('beforeend', `<li class="msg ai typing">${avatar(t.agent)}<div class="bubble"><i></i><i></i><i></i></div></li>`);
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
+
+  // Steering bar & composer metadata
+  const steer = $('#threadSteer');
+  const active = ACTIVE.includes(t.status);
+  steer.hidden = !active;
+  steer.classList.toggle('waiting', t.status === 'waiting');
+  $('#threadSteerText').textContent = t.status === 'waiting'
+    ? `${sessionName(t)} is waiting for your answer`
+    : 'Working on canvas — replies steer its next step';
+  const accessBadge = $('#chatAccessBadge');
+  if (t.access) {
+    accessBadge.hidden = false;
+    accessBadge.textContent = t.access === 'canvas' ? '◻ Canvas only' : '⚡ Full access';
+  } else accessBadge.hidden = true;
+
   $('#threadInput').placeholder = t.status === 'waiting' ? `Answer ${sessionName(t)}…`
     : ACTIVE.includes(t.status) ? `Message ${sessionName(t)} while it works…`
     : t.dispatch ? `Reply to continue ${sessionName(t)}…` : `Message ${sessionName(t)}…`;
-  markSeen(t);
+
+  renderChatTabs();
+  renderChatSwitcher();
+  renderChatPill();
+  renderChatAttached();
+  if (chatLayout !== 'compact') markSeen(t);
   renderTasks();
 }
+
 $('#threadForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = $('#threadInput').value.trim();
   if (!text || !S.thread) return;
+  const extra = chatAttachedIds.length
+    ? `\n\n(Look at: ${chatAttachedIds.map((id) => `${id} ${describe(S.elements.get(id))}`).join(', ')})`
+    : '';
+  chatAttachedIds = [];
   $('#threadInput').value = '';
-  sendMessage(S.thread, text);
+  renderChatAttached();
+  sendMessage(S.thread, text + extra);
 });
 $('#threadInput').addEventListener('keydown', (e) => {
   e.stopPropagation();
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#threadForm').requestSubmit(); }
-  if (e.key === 'Escape') $('#threadInput').blur();
+  if (e.key === 'Escape') { if (!closeChatPopovers()) $('#threadInput').blur(); }
 });
-$('#threadBack').onclick = showTaskPanel;
+$('#threadBack').onclick = closeThread;
+$('#chatPillExpand').onclick = () => setChatLayout(chatExpandedLayout);
+$('#chatPillClose').onclick = closeThread;
+$('#chatDockBtn').onclick = () => setChatLayout(chatLayout === 'docked' ? 'floating' : 'docked');
+$('#chatCompactBtn').onclick = () => setChatLayout('compact');
+$('#threadSwitcherBtn').onclick = (e) => {
+  e.stopPropagation();
+  chatMoreOpen = false;
+  $('#chatMore').hidden = true;
+  $('#chatMoreBtn').setAttribute('aria-expanded', 'false');
+  chatSwitcherOpen = !chatSwitcherOpen;
+  $('#threadSwitcherBtn').setAttribute('aria-expanded', String(chatSwitcherOpen));
+  renderChatSwitcher();
+};
+$('#chatMoreBtn').onclick = (e) => {
+  e.stopPropagation();
+  chatSwitcherOpen = false;
+  $('#threadSwitcher').hidden = true;
+  $('#threadSwitcherBtn').setAttribute('aria-expanded', 'false');
+  chatMoreOpen = !chatMoreOpen;
+  $('#chatMoreBtn').setAttribute('aria-expanded', String(chatMoreOpen));
+  $('#chatMore').hidden = !chatMoreOpen;
+  syncChatShell();
+};
+$('#threadSwitcher').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-switch-id]');
+  if (b) openThread(b.dataset.switchId);
+});
+$('#chatTabs').addEventListener('click', (e) => {
+  const x = e.target.closest('[data-tab-close]');
+  if (x) {
+    e.stopPropagation();
+    const id = x.dataset.tabClose;
+    chatOpenTabs = chatOpenTabs.filter((tid) => tid !== id);
+    if (S.thread === id) {
+      const next = chatOpenTabs.find((tid) => S.tasks.has(tid));
+      if (next) openThread(next, false);
+      else closeThread();
+    } else renderChatTabs();
+    return;
+  }
+  const tab = e.target.closest('[data-tab-id]');
+  if (tab) openThread(tab.dataset.tabId);
+});
+$('#chatMore').addEventListener('click', (e) => {
+  const lay = e.target.closest('[data-chat-layout]');
+  if (lay) { setChatLayout(lay.dataset.chatLayout); return; }
+  if (e.target.closest('#chatToggleTabs')) {
+    chatTabsOn = !chatTabsOn;
+    localStorage.setItem(CHAT_TABS_KEY, chatTabsOn ? '1' : '0');
+    closeChatPopovers();
+    syncChatShell();
+    renderChatTabs();
+  }
+});
+$('#chatCopyMd').onclick = () => {
+  const t = S.tasks.get(S.thread);
+  closeChatPopovers();
+  if (!t) return;
+  const mdOut = `# ${sessionName(t)} — ${t.title}\n\n` + t.messages.map((m) => `**${m.from === 'you' ? 'You' : m.from}:**\n${m.text}`).join('\n\n');
+  copyText(mdOut).then((ok) => toast(ok ? 'Copied conversation as Markdown' : 'Could not copy'));
+};
+$('#thread').addEventListener('pointerover', (e) => {
+  const chip = e.target.closest('[data-el-ref]');
+  if (chip) setDocHover(chip.dataset.elRef);
+});
+$('#thread').addEventListener('pointerout', (e) => {
+  const chip = e.target.closest('[data-el-ref]');
+  if (chip && !chip.contains(e.relatedTarget)) setDocHover(null);
+});
+$('#thread').addEventListener('click', (e) => {
+  const rm = e.target.closest('[data-att-rm]');
+  if (rm) {
+    chatAttachedIds = chatAttachedIds.filter((id) => id !== rm.dataset.attRm);
+    renderChatAttached();
+    return;
+  }
+  const chip = e.target.closest('[data-el-ref]');
+  if (chip) {
+    const el = S.elements.get(chip.dataset.elRef);
+    if (el) { fitTo(rectOf(el), 1.25); flash([el.id], S.tasks.get(S.thread)?.agent || 'you'); }
+    return;
+  }
+  if (e.target.closest('[data-focus-all]')) { $('#threadFocus').click(); return; }
+  const cp = e.target.closest('[data-copy-msg]');
+  if (cp) {
+    const t = S.tasks.get(S.thread), msg = t?.messages?.[Number(cp.dataset.copyMsg)];
+    if (msg) copyText(msg.text).then((ok) => toast(ok ? 'Copied message' : 'Could not copy'));
+  }
+});
+$('#chatAttachSel').onclick = () => {
+  const selIds = [...S.selection].filter((id) => S.elements.has(id));
+  if (!selIds.length) { toast('Select one or more elements on the canvas first'); return; }
+  for (const id of selIds) if (!chatAttachedIds.includes(id)) chatAttachedIds.push(id);
+  renderChatAttached();
+  $('#threadInput').focus();
+};
+addEventListener('pointerdown', (e) => {
+  if (!chatSwitcherOpen && !chatMoreOpen) return;
+  if (e.target.closest('#threadSwitcher, #threadSwitcherBtn, #chatMore, #chatMoreBtn')) return;
+  closeChatPopovers();
+}, true);
+
+// Left-edge drag resize for the chat window
+(() => {
+  const handle = $('#chatResize');
+  let drag = null;
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    handle.classList.add('dragging');
+    drag = { startX: e.clientX, startW: $('#thread').getBoundingClientRect().width };
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const next = Math.max(320, Math.min(580, Math.round(drag.startW + (drag.startX - e.clientX))));
+    document.documentElement.style.setProperty('--chat-w', `${next}px`);
+    localStorage.setItem(CHAT_WIDTH_KEY, String(next));
+  });
+  handle.addEventListener('pointerup', () => { drag = null; handle.classList.remove('dragging'); });
+})();
+
 $('#threadDelete').onclick = () => { if (confirm('Delete this session and its conversation?')) fetch(`/api/tasks/${S.thread}?board=${BOARD}`, { method: 'DELETE' }); };
 $('#threadStop').onclick = () => fetch(`/api/tasks/${S.thread}/cancel?board=${BOARD}`, { method: 'POST' });
 $('#threadFocus').onclick = () => {
-  const t = S.tasks.get(S.thread); const els = t.targets.map((id) => S.elements.get(id)).filter(Boolean);
+  closeChatPopovers();
+  const t = S.tasks.get(S.thread); const els = (t?.targets || []).map((id) => S.elements.get(id)).filter(Boolean);
   if (els.length) { fitTo(boundsOf(els), 1.25); flash(t.targets, t.agent); }
 };
 $('#threadLog').onclick = async () => {
+  closeChatPopovers();
   const t = S.tasks.get(S.thread);
   $('#logTitle').textContent = `${sessionName(t)} · ${t.title}`;
   $('#logBody').textContent = await fetch(`/api/tasks/${t.id}/log?board=${BOARD}`).then((r) => r.text()) || 'No output yet.';
