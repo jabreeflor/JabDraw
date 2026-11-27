@@ -1894,3 +1894,131 @@ body.chat-open.chat-floating .tour-bar {
   font-size: 11px; color: var(--muted); margin-right: 4px;
 }
 .msg.typing .typing-who .av { width: 14px; height: 14px; }
+
+/* ---- Desktop updates --------------------------------------------------------
+   Top-right solid blue "Update" pill shown only when a newer version is available,
+   plus the "What's new" changelog sheet in the rail. */
+#topbar .topbar-right {
+  display: flex; align-items: center; gap: 8px; pointer-events: none;
+}
+#topbar .topbar-right > * { pointer-events: auto; }
+
+.update-pill {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 14px; border: 0; border-radius: 999px;
+  background: #226db9; color: #ffffff;
+  font-family: var(--font-ui); font-size: 13px; font-weight: 500; line-height: 1; letter-spacing: -.005em;
+  white-space: nowrap; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+  transition: background .12s ease, transform .08s ease, opacity .12s ease;
+  animation: update-pill-in .18s ease-out;
+}
+.update-pill:hover:not(:disabled) { background: #1c5ea3; }
+.update-pill:active:not(:disabled) { background: #174f8a; transform: scale(.97); }
+.update-pill:focus-visible { outline: 2px solid #226db9; outline-offset: 2px; }
+.update-pill[aria-busy="true"] { cursor: progress; opacity: .9; }
+@media (prefers-color-scheme: dark) {
+  .update-pill { background: #2778c1; color: #ffffff; }
+  .update-pill:hover:not(:disabled) { background: #2f84d1; }
+  .update-pill:active:not(:disabled) { background: #1f64a3; }
+  .update-pill:focus-visible { outline-color: #4f9ae0; }
+}
+.update-pill-spin {
+  display: none; width: 12px; height: 12px; border-radius: 50%; flex: none;
+  border: 1.8px solid rgba(255, 255, 255, .92); border-right-color: transparent;
+  animation: update-spin .8s linear infinite;
+}
+.update-pill[aria-busy="true"] .update-pill-spin { display: inline-block; }
+.update-pill[data-tip]:hover::after {
+  content: attr(data-tip); position: absolute; right: 0; top: calc(100% + 8px);
+  background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 500; white-space: nowrap;
+  padding: 4px 8px; border-radius: 6px; pointer-events: none; z-index: 30; box-shadow: var(--shadow);
+}
+@keyframes update-pill-in {
+  from { opacity: 0; transform: scale(.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes update-spin { to { transform: rotate(360deg); } }
+
+/* A small dot on "What's new" while there's something to install. */
+.rail-dot {
+  display: none; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--panel);
+}
+#appChangelogButton.has-update .rail-dot { display: block; }
+@media (prefers-reduced-motion: reduce) {
+  .update-pill, .update-pill-spin, .wn-banner-ic { animation: none !important; }
+}
+
+.whatsnew { width: min(540px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
+.whatsnew form { display: flex; flex-direction: column; max-height: min(78vh, 640px); }
+.wn-head { display: flex; align-items: center; gap: 12px; padding: 18px 18px 14px 20px; }
+.wn-head > div { flex: 1; min-width: 0; }
+.wn-head h3 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.005em; }
+.wn-ver { margin: 2px 0 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wn-mark {
+  width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; flex: none;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--accent); font-size: 18px;
+}
+dialog form .wn-close {
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none;
+  color: var(--muted); display: grid; place-items: center; align-self: flex-start;
+}
+dialog form .wn-close:hover { background: var(--hover); color: var(--ink); }
+.wn-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+.wn-banner {
+  display: flex; align-items: center; gap: 12px; margin: 0 18px 4px; padding: 11px 12px;
+  border-radius: 8px; background: var(--panel); border: 1px solid var(--line);
+}
+.wn-banner[data-phase="ready"], .wn-banner[data-phase="available"], .wn-banner[data-phase="installing"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.wn-banner[data-phase="error"] { background: color-mix(in srgb, #d14 7%, var(--bg)); border-color: color-mix(in srgb, #d14 22%, transparent); }
+.wn-banner-ic { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.wn-banner[data-phase="current"] .wn-banner-ic { background: #2EA043; }
+.wn-banner[data-phase="ready"] .wn-banner-ic, .wn-banner[data-phase="available"] .wn-banner-ic { background: var(--accent); }
+.wn-banner[data-phase="error"] .wn-banner-ic { background: #d14; }
+.wn-banner[data-phase="checking"] .wn-banner-ic, .wn-banner[data-phase="downloading"] .wn-banner-ic,
+.wn-banner[data-phase="installing"] .wn-banner-ic {
+  width: 10px; height: 10px; background: none; border: 1.6px solid var(--accent); border-right-color: transparent;
+  animation: update-spin .8s linear infinite;
+}
+.wn-banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; line-height: 1.4; }
+.wn-banner-text strong { font-weight: 600; font-size: 13px; }
+.wn-banner-text span { color: var(--muted); overflow-wrap: anywhere; }
+.wn-banner-text span:empty { display: none; }
+dialog form .wn-banner .primary {
+  flex: none; background: var(--accent); color: var(--on-accent); border-color: transparent;
+  font-weight: 600; padding: 7px 13px; border-radius: 7px; font-size: 12.5px;
+}
+dialog form .wn-banner .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
+dialog form .wn-banner .primary:disabled { opacity: .6; cursor: progress; }
+
+.wn-notes {
+  flex: 1; min-height: 0; overflow: auto; padding: 10px 20px 16px; user-select: text;
+  font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; outline: none;
+}
+.wn-notes h5 { margin: 14px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.wn-notes h5:first-child { margin-top: 6px; }
+.wn-notes p { margin: 6px 0; }
+.wn-notes ul { margin: 4px 0 8px; padding-left: 18px; }
+.wn-notes li { margin: 3px 0; }
+.wn-notes li::marker { color: var(--muted); }
+.wn-notes code { font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); }
+.wn-notes a { color: var(--accent); text-decoration: none; }
+.wn-notes a:hover { text-decoration: underline; }
+
+.wn-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 11px 18px 12px 20px; border-top: 1px solid var(--line); background: var(--panel);
+  color: var(--muted); font-size: 12px;
+}
+.wn-links { display: flex; gap: 4px; margin-left: auto; }
+dialog form .wn-link {
+  border: 0; background: none; padding: 4px 7px; border-radius: 5px; color: var(--ink);
+  font: inherit; font-weight: 500; text-decoration: none; cursor: pointer;
+}
+dialog form .wn-link:hover:not(:disabled) { background: var(--hover); }
+dialog form .wn-link:disabled { opacity: .5; cursor: progress; }

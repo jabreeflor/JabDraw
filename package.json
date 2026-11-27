@@ -1,6 +1,6 @@
 {
   "name": "jdraw",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "An infinite canvas you share with your coding agents: Claude Code, Codex, Pi, OpenCode, Antigravity or any MCP/CLI harness.",
   "type": "module",
@@ -19,7 +19,8 @@
     "test:ui": "playwright test --ui",
     "test:report": "playwright show-report test-results/report",
     "app:dev": "cargo tauri dev",
-    "app:build": "cargo tauri build"
+    "app:build": "cargo tauri build",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"

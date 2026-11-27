@@ -5,6 +5,9 @@
 // Node. A server the app started is stopped when the app quits.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod updater;
+
 use std::fs::{self, OpenOptions};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -134,11 +137,28 @@ fn open_external(url: &str) {
 }
 
 fn main() {
-    let app = tauri::Builder::default()
-        .manage(Server(Mutex::new(None)))
+    let builder = tauri::Builder::default()
+        .manage(Server(Mutex::new(None)));
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(updater::Updater::default())
+        .invoke_handler(tauri::generate_handler![
+            updater::check_update,
+            updater::download_update,
+            updater::install_update
+        ])
+        .on_menu_event(updater::on_menu_event);
+
+    let app = builder
         .setup(|app| {
             let port = port();
             let board_download_origin = format!("blob:http://localhost:{port}/");
+            #[cfg(target_os = "macos")]
+            {
+                updater::allow_canvas_commands(app.handle(), port)?;
+                updater::add_menu_item(app)?;
+                thread::spawn(updater::clean_stale_stages);
+            }
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("jdraw")
                 .inner_size(1440.0, 900.0)
@@ -153,8 +173,14 @@ fn main() {
                 .on_new_window(|url, _features| {
                     open_external(url.as_str());
                     NewWindowResponse::Deny
-                })
-                .build()?;
+                });
+            #[cfg(target_os = "macos")]
+            let win = win.initialization_script(format!(
+                "if (location.origin === 'http://localhost:{port}') {{ window.__JDRAW_DESKTOP_VERSION__ = '{}'; window.__JDRAW_AUTO_UPDATE_CHECKS__ = {}; }}",
+                app.package_info().version,
+                std::env::var("JDRAW_DISABLE_UPDATER").ok().as_deref() != Some("1")
+            ));
+            let win = win.build()?;
 
             let handle = app.handle().clone();
             thread::spawn(move || {
@@ -183,6 +209,8 @@ fn main() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             stop_server(handle);
+            #[cfg(target_os = "macos")]
+            updater::install_on_quit(handle);
         }
     });
 }

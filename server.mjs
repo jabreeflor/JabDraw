@@ -18,6 +18,7 @@ import { agentAccessMap, agentModelMap, saveSettings } from './lib/settings.mjs'
 import { startArtifactServer, serveStatic } from './lib/artifacts.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
+const { version: VERSION } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const PORT = Number(process.env.JDRAW_PORT || 4747);
 const HOST = process.env.JDRAW_HOST || '127.0.0.1';
 const ARTIFACT_PORT = Number(process.env.JDRAW_ARTIFACT_PORT || PORT + 1);
@@ -96,7 +97,7 @@ async function mcpHandle(msg, ctx) {
       return ok({
         protocolVersion: PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'jdraw', version: '0.2.0' },
+        serverInfo: { name: 'jdraw', version: VERSION },
         instructions: GUIDE + `\nThe human views the canvas at http://localhost:${PORT}.`,
       });
     }

@@ -8,6 +8,7 @@ import {
   scaleDrawPoints, segmentToSegmentDist, drawIntersectsSegment, rectIntersectsSegment,
 } from './draw.js';
 import { esc, renderMarkdown as md } from './markdown.js';
+import { initDesktopUpdates } from './updates.js';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('#lines'), overlay = $('#overlay'), commentsLayer = $('#commentsLayer');
@@ -3302,6 +3303,13 @@ addEventListener('message', (e) => {
 addEventListener('resize', () => { sendPresence(); positionMentionUi(); positionCommentPopover(); positionTagComposer(); });
 
 // ---------------------------------------------------------------------------- boot
+initDesktopUpdates({
+  beforeInstall: () => {
+    M.target?.blur();
+    return sendChain;
+  },
+  notify: toast,
+});
 (async () => {
   setTool('select');
   if (!BOARD) BOARD = (await fetch('/api/boards').then((r) => r.json())).default;
