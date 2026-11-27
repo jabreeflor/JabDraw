@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validBoard } from './lib/store.mjs';
 import { DATA_DIR } from './lib/paths.mjs';
-import { tools, runTool, GUIDE } from './lib/tools.mjs';
+import { tools, runTool, GUIDE, MCP_IMAGES } from './lib/tools.mjs';
+import { renderBoardSnapshot } from './lib/snapshot.mjs';
 import { listTranscripts } from './lib/transcripts.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
 import { BOARD_FILE_LIMIT, exportBoard, importBoardFile } from './lib/board-transfer.mjs';
@@ -109,7 +110,12 @@ async function mcpHandle(msg, ctx) {
         // The folder an agent works in becomes the board's project folder, unless one is set.
         if (ctx.cwd) { const b = store.board(args.board); if (!b.meta.workdir) store.setMeta(b.name, { workdir: ctx.cwd }); }
         const result = await runTool(store, params.name, args, { author: ctx.agent, task: ctx.task, session: ctx.sessionId });
-        return ok({ content: [{ type: 'text', text: JSON.stringify(result, null, 1) }] });
+        const content = [{ type: 'text', text: JSON.stringify(result, null, 1) }];
+        const imgs = result?.[MCP_IMAGES];
+        if (Array.isArray(imgs)) {
+          for (const img of imgs) content.push({ type: 'image', data: img.data, mimeType: img.mimeType || 'image/png' });
+        }
+        return ok({ content });
       } catch (e) {
         return ok({ isError: true, content: [{ type: 'text', text: `Error: ${e.message}` }] });
       }
@@ -181,6 +187,19 @@ const server = createServer(async (req, res) => {
     if (p === '/api/state' && req.method === 'GET') {
       const b = store.board(board);
       return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], tour: b.tour || null, agents: store.agentList(b), boards: store.listBoards(), org: store.orgSnapshot(), tasks: store.taskList(b.name), ...settingsSnapshot(), artifactPort: ARTIFACT_PORT, meta: b.meta });
+    }
+    if (p === '/api/snapshot' && req.method === 'GET') {
+      const idsParam = url.searchParams.get('ids');
+      const ids = idsParam ? idsParam.split(',').map((s) => s.trim()).filter(Boolean) : null;
+      const snap = renderBoardSnapshot(store, board, {
+        sandbox: url.searchParams.get('sandbox') || null,
+        ids,
+        width: url.searchParams.get('width') ? Number(url.searchParams.get('width')) : undefined,
+        height: url.searchParams.get('height') ? Number(url.searchParams.get('height')) : undefined,
+        showOpenSpace: url.searchParams.get('open') !== '0',
+      });
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+      return res.end(snap.png);
     }
     if (p === '/api/settings' && req.method === 'GET') {
       return send(res, 200, settingsSnapshot());
@@ -504,7 +523,7 @@ const server = createServer(async (req, res) => {
       const args = await readJson(req);
       const author = agentName(req.headers['x-canvas-agent'] || args.as || 'agent');
       delete args.as;
-      try { return send(res, 200, await runTool(store, name, args, { author, task: req.headers['x-jdraw-task'] || null })); }
+      try { return send(res, 200, await runTool(store, name, args, { author, task: req.headers['x-jdraw-task'] || null, includeImages: false })); }
       catch (e) { return send(res, 400, { error: e.message }); }
     }
 

@@ -2,12 +2,13 @@
 // `jdraw`: a shell interface to the jdraw canvas for any agent that can run
 // commands (no MCP needed). Prints JSON.
 import { ensureServer, callTool, BASE } from '../lib/client.mjs';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const HELP = `jdraw: read and edit the shared jdraw canvas (${BASE})
 
 Usage:
-  jdraw read [--full] [--ids a,b]       Everything on the board + what the human selected
+  jdraw read [--full] [--ids a,b] [--sandbox <id>]  Everything on the board + layout map & selection
+  jdraw snapshot [--sandbox <id>] [--ids a,b] [--out file.png]  Visual PNG snapshot & spatial layout diagnostics
   jdraw add '<element json | array>'    Add elements (or pipe JSON on stdin with "-")
   jdraw update '<{id,...} | array>'     Change elements
   jdraw delete <id> [id...]             Delete elements
@@ -39,7 +40,7 @@ Examples:
   jdraw update '{"id":"dock-v1","text":"Dock v1 (approved)"}'`;
 
 const argv = process.argv.slice(2);
-const opts = { board: undefined, as: process.env.JDRAW_AGENT || 'agent', full: false, ids: undefined, allBoards: false, agent: undefined, elementId: undefined, logs: false, limit: undefined };
+const opts = { board: undefined, as: process.env.JDRAW_AGENT || 'agent', full: false, ids: undefined, sandbox: undefined, outFile: undefined, allBoards: false, agent: undefined, elementId: undefined, logs: false, limit: undefined };
 const rest = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -49,6 +50,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--all-boards') opts.allBoards = true;
   else if (a === '--agent') opts.agent = argv[++i];
   else if (a === '--element') opts.elementId = argv[++i];
+  else if (a === '--sandbox') opts.sandbox = argv[++i];
+  else if (a === '--out') opts.outFile = argv[++i];
   else if (a === '--logs' || a === '--log') opts.logs = true;
   else if (a === '--limit') opts.limit = Number(argv[++i]);
   else if (a === '--all') rest.push('--all');
@@ -75,7 +78,19 @@ try {
     const board = opts.board ? { board: opts.board } : {};
     const call = (name, a) => callTool(name, { ...board, ...a }, opts.as);
     switch (cmd) {
-      case 'read': out(await call('canvas_read', { full: opts.full, ids: opts.ids })); break;
+      case 'read': out(await call('canvas_read', { full: opts.full, ids: opts.ids, sandbox: opts.sandbox })); break;
+      case 'snapshot': {
+        const res = await call('canvas_snapshot', { sandbox: opts.sandbox, ids: opts.ids });
+        if (opts.outFile) {
+          const r = await fetch(`${BASE}${res.snapshotUrl}`);
+          const buf = Buffer.from(await r.arrayBuffer());
+          writeFileSync(opts.outFile, buf);
+          out({ ...res, savedTo: opts.outFile, bytes: buf.length });
+        } else {
+          out(res);
+        }
+        break;
+      }
       case 'add': out(await call('canvas_add', { elements: list(json(args[0])) })); break;
       case 'update': out(await call('canvas_update', { updates: list(json(args[0])) })); break;
       case 'delete': out(await call('canvas_delete', { ids: args })); break;
