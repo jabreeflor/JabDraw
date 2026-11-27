@@ -1547,9 +1547,15 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 .sbx-actions .sbx-enter { margin-top: 0; }
 .sbx-assign { font: inherit; font-size: .85em; font-weight: 600; padding: .45em 1.1em; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
 .sbx-assign:hover { border-color: var(--accent); color: var(--accent); }
-#sbbar { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-radius: 12px;
-  background: var(--panel, #fff); box-shadow: 0 0 0 1px var(--line), 0 6px 24px rgba(0,0,0,.1), inset 0 -2px 0 var(--sb); font-size: 13px; white-space: nowrap; }
-#sbbar .sep { color: var(--muted); }
+#sbbar {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: 4px 8px; max-width: 100%; padding: 6px 8px 6px 12px; border-radius: 12px;
+  background: var(--panel, #fff); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 0 0 1px var(--line), 0 6px 24px rgba(0,0,0,.1), inset 0 -2px 0 var(--sb);
+  font-size: 13px; white-space: nowrap;
+}
+#sbbar .sep { width: auto; align-self: auto; background: none; margin: 0; color: var(--muted); }
+#sbbar > b { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #sbbar .sbx-crumb { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 6px; }
 #sbbar .sbx-crumb:hover { color: var(--ink); background: var(--line); }
 #sbbar .sbx-members { display: flex; gap: 2px; margin-left: 6px; }
@@ -1664,19 +1670,43 @@ body:not([data-section="layers"]) #sbCopyMd { display: none; }
 }
 .tour-btn[aria-pressed="true"] .tour-dot { display: none; }
 
+/* ---- Top HUD stack (sandbox breadcrumb + guided tour) -------------------- */
+.top-hud {
+  position: fixed;
+  top: 58px;
+  left: calc(var(--rail-w) + 12px);
+  right: 14px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  transition: left .24s var(--sb-ease), right .2s var(--sb-ease);
+}
+.top-hud > * { pointer-events: auto; }
+body:not(.in-sandbox):not(.sb-open):not(.chat-open) .top-hud {
+  top: 14px;
+}
+body.sb-open .top-hud {
+  left: calc(var(--rail-w) + var(--sb-w) + 12px);
+}
+body.chat-open.chat-docked .top-hud {
+  right: calc(var(--chat-w) + 14px);
+}
+body.chat-open.chat-floating .top-hud {
+  right: calc(var(--chat-w) + 28px);
+}
+body.chat-open.chat-compact .top-hud {
+  right: 368px;
+}
+
 .tour-bar {
-  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-  z-index: 15; width: min(440px, calc(100vw - 260px)); min-width: 280px;
+  width: min(440px, 100%); max-width: 100%;
   background: var(--panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
   padding: 10px 12px; display: flex; flex-direction: column; gap: 7px;
   font-family: var(--font-ui); color: var(--ink);
-  transition: left .2s var(--sb-ease);
-}
-body.chat-open.chat-docked .tour-bar,
-body.chat-open.chat-floating .tour-bar {
-  left: calc((100vw - var(--chat-w)) / 2);
-  width: min(420px, calc(100vw - var(--chat-w) - 180px));
 }
 .tour-head { display: flex; align-items: center; gap: 7px; }
 .tour-av { display: inline-flex; flex: none; }
@@ -1726,8 +1756,20 @@ body.chat-open.chat-floating .tour-bar {
 .tour-nav-btn:disabled { opacity: .4; cursor: default; }
 .tour-nav-btn.primary { background: var(--accent); color: var(--on-accent, #fff); border-color: transparent; }
 .tour-nav-btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
-@media (max-width: 820px) {
-  .tour-bar { top: 58px; width: calc(100vw - 28px); }
+@media (max-width: 1080px) {
+  body:not(.in-sandbox):not(.sb-open):not(.chat-open) .top-hud { top: 58px; }
+  body.chat-open.chat-compact .top-hud { right: 14px; }
+}
+@media (max-width: 760px) {
+  .top-hud,
+  body.sb-open .top-hud,
+  body.chat-open.chat-docked .top-hud,
+  body.chat-open.chat-floating .top-hud,
+  body.chat-open.chat-compact .top-hud {
+    top: 58px;
+    left: calc(var(--rail-w) + 12px);
+    right: 14px;
+  }
 }
 
 /* ---- Multi-agent collaboration UI ----------------------------------------- */
