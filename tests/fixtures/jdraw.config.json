@@ -5,28 +5,38 @@
     "claude": {
       "cmd": "node",
       "args": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "--resume", "{prompt}"]
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--session", "{sessionId}", "--resume", "{prompt}"],
+      "titleModel": "haiku",
+      "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "claude", "--title-model", "{titleModel}", "{prompt}"]
     },
     "codex": {
       "cmd": "node",
       "args": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "--resume", "{prompt}"]
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--session", "{sessionId}", "--resume", "{prompt}"],
+      "titleModel": "gpt-6-luna",
+      "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "codex", "--title-model", "{titleModel}", "-o", "{lastFile}", "{prompt}"]
     },
     "pi": {
       "cmd": "node",
       "args": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "{prompt}"],
-      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "--resume", "{prompt}"]
+      "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--session", "{sessionId}", "--resume", "{prompt}"],
+      "titleModel": "claude-haiku-5-5",
+      "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "pi", "--title-model", "{titleModel}", "{prompt}"]
     },
     "opencode": {
       "cmd": "node",
       "args": ["tests/fixtures/fake-opencode.mjs", "{prompt}"],
       "resumeArgs": ["tests/fixtures/fake-opencode.mjs", "--session", "{sessionId}", "{prompt}"],
+      "titleModel": "gemma4:e4b",
+      "titleArgs": ["tests/fixtures/fake-opencode.mjs", "--title-model", "{titleModel}", "{prompt}"],
       "outputFormat": "opencode"
     },
     "agy": {
       "cmd": "node",
       "args": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "{prompt}"],
       "resumeArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "--conversation", "{sessionId}", "--resume", "{prompt}"],
+      "titleModel": "gemini-3.8-flash-low",
+      "titleArgs": ["tests/fixtures/fake-agent.mjs", "--agent", "agy", "--agy-json", "--title-model", "{titleModel}", "{prompt}"],
       "sessionFromOutput": "\"conversation_id\"\\s*:\\s*\"([0-9a-f-]{36})\"",
       "jsonResult": "response"
     }

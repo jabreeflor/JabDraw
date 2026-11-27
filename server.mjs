@@ -12,7 +12,8 @@ import { DATA_DIR } from './lib/paths.mjs';
 import { tools, runTool, GUIDE } from './lib/tools.mjs';
 import { saveAsset, ASSET_DIR } from './lib/assets.mjs';
 import { BOARD_FILE_LIMIT, exportBoard, importBoardFile } from './lib/board-transfer.mjs';
-import { Dispatcher, knownAgents, config as dispatchConfig } from './lib/dispatch.mjs';
+import { Dispatcher, knownAgents, titleModels, config as dispatchConfig } from './lib/dispatch.mjs';
+import { agentAccessMap, saveSettings } from './lib/settings.mjs';
 import { startArtifactServer, serveStatic } from './lib/artifacts.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -152,7 +153,7 @@ const server = createServer(async (req, res) => {
     const origin = req.headers.origin;
     if (origin && req.method !== 'GET' && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Cross-origin writes are not allowed' });
     const board = url.searchParams.get('board') || store.defaultBoard();
-    if ((p.startsWith('/api/') && p !== '/api/tools' && p !== '/api/boards') && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
+    if ((p.startsWith('/api/') && p !== '/api/tools' && p !== '/api/boards' && p !== '/api/settings') && !validBoard(board)) return send(res, 400, { error: 'Invalid board name' });
 
     if (p === '/mcp') return handleMcp(req, res, url);
 
@@ -165,7 +166,25 @@ const server = createServer(async (req, res) => {
 
     if (p === '/api/state' && req.method === 'GET') {
       const b = store.board(board);
-      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers: knownAgents(), defaultAccess: dispatchConfig().access, artifactPort: ARTIFACT_PORT, meta: b.meta });
+      const launchers = knownAgents();
+      const defaultAccess = dispatchConfig().access;
+      return send(res, 200, { board: b.name, version: b.version, elements: [...b.elements.values()], agents: store.agentList(b), boards: store.listBoards(), tasks: store.taskList(b.name), launchers, titleModels: titleModels(), defaultAccess, agentAccess: agentAccessMap(launchers, defaultAccess), artifactPort: ARTIFACT_PORT, meta: b.meta });
+    }
+    if (p === '/api/settings' && req.method === 'GET') {
+      const launchers = knownAgents();
+      const defaultAccess = dispatchConfig().access;
+      return send(res, 200, { launchers, defaultAccess, titleModels: titleModels(), agentAccess: agentAccessMap(launchers, defaultAccess) });
+    }
+    if (p === '/api/settings' && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        saveSettings({ agentAccess: body.agentAccess || {} });
+        const launchers = knownAgents();
+        const defaultAccess = dispatchConfig().access;
+        const agentAccess = agentAccessMap(launchers, defaultAccess);
+        broadcastAll({ type: 'settings', agentAccess });
+        return send(res, 200, { ok: true, agentAccess });
+      } catch (e) { return send(res, 400, { error: e.message }); }
     }
 
     if (p === '/api/boards' && req.method === 'GET') return send(res, 200, { boards: store.listBoards(), default: store.defaultBoard() });
@@ -265,13 +284,39 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { version: r.version });
     }
 
-    if (p === '/api/tasks' && req.method === 'GET') return send(res, 200, { tasks: store.taskList(board), launchers: knownAgents(), defaultAccess: dispatchConfig().access });
+    if (p === '/api/tasks' && req.method === 'GET') {
+      const launchers = knownAgents();
+      const defaultAccess = dispatchConfig().access;
+      return send(res, 200, { tasks: store.taskList(board), launchers, titleModels: titleModels(), defaultAccess, agentAccess: agentAccessMap(launchers, defaultAccess) });
+    }
     if (p === '/api/tasks' && req.method === 'POST') {
       const body = await readJson(req);
-      try { return send(res, 200, store.createTask(board, { agent: body.agent, prompt: body.prompt, targets: body.targets || [], by: 'you', dispatch: body.dispatch !== false, access: body.access })); }
-      catch (e) { return send(res, 400, { error: e.message }); }
+      try {
+        return send(res, 200, store.createTask(board, {
+          agent: body.agent,
+          prompt: body.prompt,
+          targets: body.targets || [],
+          by: 'you',
+          dispatch: body.dispatch !== false,
+          access: body.access,
+          mode: body.mode,
+          anchor: body.anchor,
+        }));
+      } catch (e) { return send(res, 400, { error: e.message }); }
     }
     let m;
+    if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/route$/)) && req.method === 'POST') {
+      const body = await readJson(req);
+      try {
+        if (dispatcher.isRunning(m[1])) return send(res, 400, { error: 'Stop this active session before routing it to another agent' });
+        return send(res, 200, store.routeTask(board, m[1], { agent: body.agent, access: body.access, dispatch: body.dispatch !== false, prompt: body.prompt }));
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/resolve$/)) && req.method === 'POST') {
+      const body = await readJson(req);
+      try { return send(res, 200, store.updateTask(board, m[1], { resolved: body.resolved !== false })); }
+      catch (e) { return send(res, 400, { error: e.message }); }
+    }
     if ((m = p.match(/^\/api\/tasks\/([\w-]+)\/messages$/)) && req.method === 'POST') {
       const body = await readJson(req);
       try { return send(res, 200, store.addMessage(board, m[1], { from: 'you', text: body.text })); } catch (e) { return send(res, 400, { error: e.message }); }

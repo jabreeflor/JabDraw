@@ -1,10 +1,20 @@
 // Exercise the real launcher's JSON parsing and resume protocol without a model.
 import assert from 'node:assert/strict';
 const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
+const args = process.argv.slice(2);
+const titleIdx = args.indexOf('--title-model');
+if (titleIdx > -1) {
+  assert.equal(config.permission['*'], 'deny');
+  const prompt = args.at(-1);
+  const rawTask = (/^Task:\s*(.+)$/m.exec(prompt) || [])[1] || prompt;
+  const words = rawTask.replace(/(^|\s)@[\w-]+/g, ' ').replace(/[^a-z0-9\s]/gi, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 4)
+    .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+  console.log(JSON.stringify({ type: 'text', part: { text: words.join(' ') || 'Canvas Session' } }));
+  process.exit(0);
+}
 const perm = config.agent[`jdraw-${process.env.JDRAW_TASK}`].permission['*'];
 assert.ok(['allow', 'deny'].includes(perm));
 assert.equal(config.mcp.jdraw.command.at(-1), process.env.JDRAW_TASK);
-const args = process.argv.slice(2);
 const resumed = args[0] === '--session';
 const sessionID = resumed ? args[1] : `ses_${process.env.JDRAW_TASK}`;
 const emit = (type, data) => console.log(JSON.stringify({ type, sessionID, ...data }));
