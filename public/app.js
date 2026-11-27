@@ -3,7 +3,7 @@
 // server broadcasts everyone's ops (yours in other tabs, and agents') over SSE.
 
 const $ = (s) => document.querySelector(s);
-const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('#lines'), overlay = $('#overlay');
+const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('#lines'), overlay = $('#overlay'), commentsLayer = $('#commentsLayer');
 
 const params = new URLSearchParams(location.search);
 let BOARD = params.get('board') || '';
@@ -27,9 +27,19 @@ const isGenericAgent = (name) => !name || name === 'you' || String(name).toLower
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Round avatar with the harness's real logo, or a coloured initial for anything else.
 function avatar(name, cls = '') {
+  if (!name) return commentAvatar(cls);
   name = String(name || 'agent');
   if (ICONS.has(name)) return `<i class="av av-${name} ${cls}"><img src="/icons/${name}.svg" alt=""></i>`;
   return `<i class="av ${cls}" style="background:${agentColor(name)}">${esc(name[0].toUpperCase())}</i>`;
+}
+function commentAvatar(cls = '') {
+  return `<i class="av av-comment ${cls}"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.4 8.4 0 01-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.4 8.4 0 013.8-.9h.5a8.5 8.5 0 018 8z"/></svg></i>`;
+}
+function modelBadgeHtml(t) {
+  if (!t) return '';
+  if (t.titleState === 'naming') return '<span class="model-pill naming">✦ naming…</span>';
+  if (t.titleState === 'named' && t.titleModel) return `<span class="model-pill" title="Session named by ${esc(t.titleModel)}">✦ ${esc(t.titleModel)}</span>`;
+  return '';
 }
 function agentColor(name) {
   if (AGENT_COLORS[name]) return AGENT_COLORS[name];
@@ -54,8 +64,10 @@ const S = {
   feed: [],
   tasks: new Map(),
   launchers: ['claude', 'codex', 'pi', 'opencode', 'agy'],
+  titleModels: {},
   defaultAccess: 'full',
   clipboard: null,
+  commentPop: null, // { id, agent, access }
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -76,6 +88,7 @@ function applyCam() {
   $('#zoomLabel').textContent = `${Math.round(z * 100)}%`;
   queueMinimap();
   positionMentionUi();
+  positionCommentPopover();
   stage.classList.toggle('passive', !!S.drag || S.space || S.tool !== 'select' || z < 0.3);
   clearTimeout(camSaveTimer);
   camSaveTimer = setTimeout(() => { localStorage.setItem(`cam:${BOARD}`, JSON.stringify(S.cam)); sendPresence(); }, 250);
@@ -438,9 +451,11 @@ function renderAll() {
   for (const [id, n] of nodes) if (!S.elements.has(id)) { n.remove(); nodes.delete(id); }
   for (const el of S.elements.values()) renderEl(el);
   renderLines();
+  renderCommentPins();
   refreshWorking();
   for (const id of [...S.selection]) if (!S.elements.has(id)) S.selection.delete(id);
   renderSelection();
+  positionCommentPopover();
 }
 let rafPending = false;
 function scheduleRender() {
@@ -559,6 +574,7 @@ async function loadState() {
   if (r.artifactPort) S.artifactPort = r.artifactPort;
   S.tasks = new Map((r.tasks || []).map((t) => [t.id, t]));
   if (r.launchers) S.launchers = r.launchers;
+  if (r.titleModels) S.titleModels = r.titleModels;
   if (r.defaultAccess) S.defaultAccess = r.defaultAccess;
   renderAgents();
   renderTasks();
@@ -592,7 +608,13 @@ function connect() {
     else if (ev.type === 'board-renamed' && ev.from === BOARD && ev.to) { location.search = `?board=${encodeURIComponent(ev.to)}`; }
     else if (ev.type === 'board-deleted' && ev.board === BOARD) { location.search = `?board=${encodeURIComponent(ev.next || 'main')}`; }
     else if (ev.type === 'task') onTask(ev.task, ev.created);
-    else if (ev.type === 'task-deleted') { S.tasks.delete(ev.id); if (S.thread === ev.id) { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; } renderTasks(); renderAgents(); refreshWorking(); for (const [id, n] of nodes) { const el = S.elements.get(id); if (el) renderTaskPill(n, el); } }
+    else if (ev.type === 'task-deleted') {
+      S.tasks.delete(ev.id);
+      if (S.thread === ev.id) { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; }
+      if (S.commentPop?.id === ev.id) closeCommentPopover();
+      renderTasks(); renderAgents(); renderCommentPins(); refreshWorking();
+      for (const [id, n] of nodes) { const el = S.elements.get(id); if (el) renderTaskPill(n, el); }
+    }
   };
 }
 
@@ -1311,6 +1333,7 @@ function startEdit(id, isNew = false) {
     if (finished) return;
     finished = true;
     const picked = new Set(M.picked);
+    const asComment = !!M.leaveAsComment;
     endMentionEdit();
     target.removeEventListener('blur', onBlur);
     target.removeEventListener('keydown', onKey);
@@ -1328,7 +1351,7 @@ function startEdit(id, isNew = false) {
         S.elements.delete(id);
         if (cur.text || cur.type !== 'text') addElements([cur]);
       } else commitDiffs(snap);
-      tagFromMentions(cur, before, picked);
+      tagFromMentions(cur, before, picked, asComment);
     } else if (isNew) S.elements.delete(id);
     renderAll();
   };
@@ -1407,8 +1430,10 @@ stage.addEventListener('pointerdown', (e) => {
   if (S.editing) return;
   const w = toWorld(e.clientX, e.clientY);
   if (e.target.closest('[data-ax]')) return; // artifact header buttons
+  const pin = e.target.closest('.comment-pin');
+  if (pin) { e.stopPropagation(); openCommentPopover(pin.dataset.task); return; }
   const pill = e.target.closest('.taskpill');
-  if (pill) { pill.click(); return; } // opens that session's thread
+  if (pill) { pill.click(); return; } // opens comment popover or session thread
   // Media controls are interactive: clicking them selects the element but doesn't drag it.
   const media = e.target.closest('video, audio');
   if (media && !stage.classList.contains('passive') && S.tool === 'select') {
@@ -1790,7 +1815,7 @@ addEventListener('message', (e) => {
   fetch(`/api/artifact-log?board=${BOARD}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, level: d.level, msg: d.msg }) }).catch(() => {});
 });
 
-addEventListener('resize', () => { sendPresence(); positionMentionUi(); });
+addEventListener('resize', () => { sendPresence(); positionMentionUi(); positionCommentPopover(); });
 
 // ---------------------------------------------------------------------------- boot
 (async () => {
@@ -1854,19 +1879,21 @@ function setTextWithMentions(node, text, wrapFlex = false) {
 }
 
 // Inline @agent autocomplete & tag-ready chip while editing canvas elements.
-const M = { open: false, items: [], idx: 0, match: null, target: null, node: null, before: '', picked: new Set(), dismissed: false, mx: -1, my: -1 };
-const mentionMenu = $('#mentionMenu'), mentionChip = $('#mentionChip');
+const M = { open: false, items: [], idx: 0, match: null, target: null, node: null, before: '', picked: new Set(), dismissed: false, leaveAsComment: false, mx: -1, my: -1 };
+const mentionMenu = $('#mentionMenu'), mentionChip = $('#mentionChip'), mentionCommentChip = $('#mentionCommentChip');
 addEventListener('pointerdown', (e) => { M.mx = e.clientX; M.my = e.clientY; }, true);
 
 function beginMentionEdit(target, node, before) {
-  M.target = target; M.node = node; M.before = before; M.picked = new Set(); M.dismissed = false;
+  M.target = target; M.node = node; M.before = before; M.picked = new Set(); M.dismissed = false; M.leaveAsComment = false;
   closeMentionMenu();
   mentionChip.hidden = true;
+  mentionCommentChip.hidden = true;
 }
 function endMentionEdit() {
-  M.target = null; M.node = null; M.before = ''; M.picked.clear(); M.dismissed = false;
+  M.target = null; M.node = null; M.before = ''; M.picked.clear(); M.dismissed = false; M.leaveAsComment = false;
   closeMentionMenu();
   mentionChip.hidden = true;
+  mentionCommentChip.hidden = true;
 }
 function closeMentionMenu() {
   M.open = false; M.items = []; M.idx = 0; M.match = null;
@@ -1919,12 +1946,15 @@ function moveMention(delta) {
   renderMentionSelection();
 }
 function updateMentionChip() {
-  if (!M.target || M.open) { mentionChip.hidden = true; return; }
+  if (!M.target || M.open) { mentionChip.hidden = true; mentionCommentChip.hidden = true; return; }
   const agents = pendingMentions(M.target.innerText.replace(/\n$/, ''), M.before, M.picked);
-  if (!agents.length) { mentionChip.hidden = true; return; }
+  if (!agents.length) { mentionChip.hidden = true; mentionCommentChip.hidden = true; return; }
   mentionChip.innerHTML = `${agents.map((a) => avatar(a)).join('')}<span>Start ${esc(agents.join(', '))}</span><kbd>${IS_MAC ? '⌘↵' : 'Ctrl↵'}</kbd>`;
   mentionChip.title = `Finish editing to start ${agents.join(', ')} right away`;
   mentionChip.hidden = false;
+  mentionCommentChip.innerHTML = `${commentAvatar()}<span>Leave comment</span>`;
+  mentionCommentChip.title = 'Save as a canvas comment you can route to an agent later';
+  mentionCommentChip.hidden = false;
   positionMentionUi();
 }
 function updateMentionUi() {
@@ -1936,6 +1966,7 @@ function updateMentionUi() {
   M.open = true; M.match = match; M.items = items;
   M.idx = sameQuery && M.idx < items.length ? M.idx : 0;
   mentionChip.hidden = true;
+  mentionCommentChip.hidden = true;
   renderMentionMenu();
 }
 function positionMentionUi() {
@@ -1958,11 +1989,16 @@ function positionMentionUi() {
   if (!mentionChip.hidden && M.node) {
     const rect = (M.target?.classList.contains('label') ? M.target : M.node).getBoundingClientRect();
     const cw = mentionChip.offsetWidth || 140, ch = mentionChip.offsetHeight || 28;
-    const left = Math.max(8, Math.min(rect.left, innerWidth - cw - 8));
+    const ccw = mentionCommentChip.hidden ? 0 : (mentionCommentChip.offsetWidth || 126) + 6;
+    const left = Math.max(8, Math.min(rect.left, innerWidth - cw - ccw - 8));
     let top = rect.bottom + 8;
     if (top + ch > innerHeight - 8) top = Math.max(8, rect.top - ch - 8);
     mentionChip.style.left = `${Math.round(left)}px`;
     mentionChip.style.top = `${Math.round(top)}px`;
+    if (!mentionCommentChip.hidden) {
+      mentionCommentChip.style.left = `${Math.round(left + cw + 6)}px`;
+      mentionCommentChip.style.top = `${Math.round(top)}px`;
+    }
   }
 }
 function acceptMention(agent) {
@@ -1998,27 +2034,70 @@ mentionMenu.addEventListener('click', (e) => {
   if (b) acceptMention(b.dataset.agent);
 });
 mentionChip.addEventListener('mousedown', (e) => e.preventDefault());
-mentionChip.addEventListener('click', () => { if (M.target) M.target.blur(); });
+mentionChip.addEventListener('click', () => { M.leaveAsComment = false; if (M.target) M.target.blur(); });
+mentionCommentChip.addEventListener('mousedown', (e) => e.preventDefault());
+mentionCommentChip.addEventListener('click', () => { M.leaveAsComment = true; if (M.target) M.target.blur(); });
 
-// Writing "@codex make this darker" in a note or text element tags codex right away.
-function tagFromMentions(el, before, picked) {
+// Writing "@codex make this darker" in a note or text element tags codex right away,
+// or leaves it as a routable canvas comment when "Leave comment" was clicked.
+function tagFromMentions(el, before, picked, asComment = false) {
   if (!el?.text || !S.elements.has(el.id)) return;
-  for (const agent of pendingMentions(el.text, before, picked)) createTask(agent, el.text, [el.id], true);
+  for (const agent of pendingMentions(el.text, before, picked)) {
+    if (asComment) createTask(agent, el.text, [el.id], false, false, undefined, { mode: 'comment' });
+    else createTask(agent, el.text, [el.id], true);
+  }
 }
 
-async function createTask(agent, prompt, targets, dispatch, open = false, access) {
+async function createTask(agent, prompt, targets, dispatch, open = false, access, opts = {}) {
   await sendChain; // your pending edits (e.g. the note you just tagged) must reach the server first
+  const isComment = opts.mode === 'comment';
   const r = await fetch(`/api/tasks?board=${BOARD}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent, prompt, targets, dispatch, ...(access ? { access } : {}) }),
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      agent: agent || null,
+      prompt,
+      targets,
+      dispatch: isComment ? false : dispatch,
+      ...(access ? { access } : {}),
+      ...(isComment ? { mode: 'comment' } : {}),
+      ...(opts.anchor ? { anchor: opts.anchor } : {}),
+    }),
   }).then((x) => x.json()).catch((e) => ({ error: e.message }));
   if (r.error) return toast(r.error);
   S.tasks.set(r.id, r);
   renderTasks();
   renderAgents();
+  renderCommentPins();
   refreshWorking();
   for (const id of r.targets || []) { const el = S.elements.get(id), n = nodes.get(id); if (el && n) renderTaskPill(n, el); }
-  toast(dispatch ? `Started ${agent} #${r.n}.` : `Queued for ${agent}. Ask it to check its canvas tasks.`, () => openThread(r.id));
-  if (open) openThread(r.id);
+  if (isComment) {
+    toast('Comment left on canvas. Route it to an agent anytime.', () => openCommentPopover(r.id));
+    if (opts.openPopover !== false) openCommentPopover(r.id);
+  } else {
+    toast(dispatch ? `Started ${agent} #${r.n}.` : `Queued for ${agent}. Ask it to check its canvas tasks.`, () => openThread(r.id));
+    if (open) openThread(r.id);
+  }
+  return r;
+}
+async function routeTask(id, agent, access) {
+  const r = await fetch(`/api/tasks/${id}/route?board=${BOARD}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ agent, ...(access ? { access } : {}) }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  S.tasks.set(r.id, r);
+  renderTasks();
+  renderAgents();
+  renderCommentPins();
+  refreshWorking();
+  for (const tid of r.targets || []) { const el = S.elements.get(tid), n = nodes.get(tid); if (el && n) renderTaskPill(n, el); }
+  if (S.commentPop?.id === r.id) renderCommentPopover();
+  if (S.thread === r.id) renderThread();
+  const sm = S.titleModels[agent];
+  toast(`Routed to ${sessionName(r)}${sm ? ` · naming with ${sm}` : ''}.`, () => openThread(r.id));
+  return r;
 }
 async function sendMessage(id, text) {
   const r = await fetch(`/api/tasks/${id}/messages?board=${BOARD}`, {
@@ -2027,25 +2106,38 @@ async function sendMessage(id, text) {
   if (r.error) toast(r.error);
 }
 
-const sessionName = (t) => `${t.agent} #${t.n || 1}`;
+const sessionName = (t) => (t.agent ? `${t.agent} #${t.n || 1}` : 'Comment');
 const ACTIVE = ['queued', 'running', 'waiting'];
-const STATUS = { queued: 'starting…', running: 'working…', waiting: 'needs you', done: 'done', failed: 'failed', cancelled: 'stopped' };
+const STATUS = { comment: 'comment', queued: 'starting…', running: 'working…', waiting: 'needs you', done: 'done', failed: 'failed', cancelled: 'stopped' };
 
-let tagAgent = null, tagTargets = [];
+let tagAgent = null, tagTargets = [], tagAnchor = null;
+function updateTagNamingHint() {
+  const box = $('#tagNamingHint');
+  if (!box) return;
+  if ($('#tagSession').value) { box.hidden = true; return; }
+  const sm = tagAgent && S.titleModels[tagAgent];
+  box.hidden = false;
+  box.innerHTML = sm
+    ? `<span>Session auto-named by</span><span class="model-pill">✦ ${esc(sm)}</span><span>· or leave as a comment to route later</span>`
+    : '<span>Leave as a comment to route to any agent later</span>';
+}
 function syncTagAccess() {
   const show = !$('#tagSession').value && $('#tagRun').checked;
   $('#tagAccessRow').hidden = !show;
+  $('#tagComment').hidden = !!$('#tagSession').value;
+  updateTagNamingHint();
 }
 function fillSessions() {
   const sel = $('#tagSession');
-  const mine = [...S.tasks.values()].filter((t) => t.agent === tagAgent).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
+  const mine = [...S.tasks.values()].filter((t) => t.agent === tagAgent && t.status !== 'comment').sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
   sel.innerHTML = `<option value="">New ${esc(tagAgent)} session</option>` + mine.map((t) =>
     `<option value="${esc(t.id)}">Continue ${esc(sessionName(t))}: ${esc(t.title)} (${STATUS[t.status] || t.status})</option>`).join('');
   syncTagAccess();
 }
-function openTag(ids, agent) {
-  closeAgentsPop();
+function openTag(ids, agent, opts = {}) {
+  if (typeof closeAgentsPop === 'function') closeAgentsPop();
   tagTargets = ids.filter((id) => S.elements.has(id));
+  tagAnchor = opts.anchor || (!tagTargets.length ? viewCenter() : null);
   tagAgent = agent || tagAgent || S.launchers[0];
   const box = $('#tagAgents');
   box.innerHTML = '';
@@ -2062,7 +2154,9 @@ function openTag(ids, agent) {
   fillSessions();
   $('#tagTargets').textContent = tagTargets.length
     ? `On ${tagTargets.length === 1 ? describe(S.elements.get(tagTargets[0])) : `${tagTargets.length} selected elements`}`
-    : 'Nothing selected: the agent can work anywhere on the board.';
+    : opts.anchor
+      ? 'Pinned at this spot on the canvas.'
+      : 'Nothing selected: the agent can work anywhere on the board.';
   $('#tagPrompt').value = '';
   $('#tagDialog').showModal();
   $('#tagPrompt').focus();
@@ -2072,15 +2166,22 @@ $('#tagRun').addEventListener('change', syncTagAccess);
 $('#tagBtn').onclick = () => openTag([...S.selection]);
 $('#tagPrompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#tagSend').click(); } });
 $('#tagDialog').addEventListener('close', () => {
-  if ($('#tagDialog').returnValue !== 'send') return;
+  const ret = $('#tagDialog').returnValue;
+  if (ret !== 'send' && ret !== 'comment') return;
   const prompt = $('#tagPrompt').value.trim();
   if (!prompt) return toast('Tell the agent what to do.');
+  if (ret === 'comment') {
+    createTask(null, prompt, tagTargets, false, false, $('#tagAccess').value, { mode: 'comment', anchor: tagTargets.length ? undefined : (tagAnchor || viewCenter()) });
+    return;
+  }
   const existing = $('#tagSession').value;
   if (existing) {
     const extra = tagTargets.length ? `\n\n(Look at: ${tagTargets.map((id) => `${id} ${describe(S.elements.get(id))}`).join(', ')})` : '';
     sendMessage(existing, prompt + extra);
     openThread(existing);
-  } else createTask(tagAgent, prompt, tagTargets, $('#tagRun').checked, true, $('#tagAccess').value);
+  } else {
+    createTask(tagAgent, prompt, tagTargets, $('#tagRun').checked, true, $('#tagAccess').value, { anchor: tagTargets.length ? undefined : tagAnchor });
+  }
 });
 
 // Unread = agent messages you haven't seen in the thread view.
@@ -2100,60 +2201,233 @@ function onTask(task, created) {
   if (created && task.by !== 'you') toast(`${task.by} started ${sessionName(task)}`, () => openThread(task.id));
   renderTasks();
   renderAgents();
+  renderCommentPins();
   refreshWorking();
   if (S.thread === task.id) renderThread();
+  if (S.commentPop?.id === task.id) renderCommentPopover();
   for (const id of task.targets) { const el = S.elements.get(id), n = nodes.get(id); if (el && n) renderTaskPill(n, el); }
 }
 
-// Latest session on an element, shown as a pill on its top-left corner.
+// Latest session or comment on an element, shown as a pill on its top-left corner.
 function renderTaskPill(n, el) {
-  const on = [...S.tasks.values()].filter((t) => t.targets.includes(el.id));
+  const on = [...S.tasks.values()].filter((t) => !t.resolved && t.targets.includes(el.id));
   const active = on.filter((t) => ACTIVE.includes(t.status));
-  const task = active.sort((a, b) => b.updatedAt - a.updatedAt)[0] || on.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const comments = on.filter((t) => t.status === 'comment');
+  const task = active.sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    || comments.sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    || on.sort((a, b) => b.updatedAt - a.updatedAt)[0];
   let pill = n.querySelector('.taskpill');
-  const recent = task && (ACTIVE.includes(task.status) || Date.now() - (task.endedAt || task.updatedAt) < 10 * 60000);
+  const recent = task && (task.status === 'comment' || ACTIVE.includes(task.status) || Date.now() - (task.endedAt || task.updatedAt) < 10 * 60000);
   if (!recent) { pill?.remove(); return; }
   if (!pill) { pill = document.createElement('span'); n.append(pill); }
-  pill.onclick = (e) => { e.stopPropagation(); openThread(task.id); };
   pill.className = `taskpill s-${task.status}`;
-  pill.title = `${sessionName(task)}: ${task.title}\nClick to open the conversation`;
-  const more = active.length > 1 ? ` +${active.length - 1}` : '';
-  pill.innerHTML = `${avatar(task.agent)}${esc(sessionName(task))} · ${STATUS[task.status]}${more}${unread(task) ? '<b class="dot"></b>' : ''}`;
+  if (task.status === 'comment') {
+    pill.onclick = (e) => { e.stopPropagation(); openCommentPopover(task.id); };
+    pill.title = `Comment: ${task.title}\nClick to view or route to an agent`;
+    const lead = task.agent ? avatar(task.agent) : commentAvatar();
+    const who = task.agent ? `For @${task.agent}` : 'Comment';
+    pill.innerHTML = `${lead}<span>${esc(who)}</span><span class="pill-title">· ${esc(clip(task.title, 26))}</span><span class="pill-route">Route →</span>`;
+  } else {
+    pill.onclick = (e) => { e.stopPropagation(); openThread(task.id); };
+    pill.title = `${sessionName(task)}: ${task.title}${task.titleModel ? ` (named by ${task.titleModel})` : ''}\nClick to open the conversation`;
+    const more = active.length > 1 ? ` +${active.length - 1}` : '';
+    const named = task.titleState === 'named' ? ` <span class="pill-title">· ${esc(clip(task.title, 28))}</span>` : '';
+    pill.innerHTML = `${avatar(task.agent)}${esc(sessionName(task))} · ${STATUS[task.status]}${named}${more}${unread(task) ? '<b class="dot"></b>' : ''}`;
+  }
 }
+
+// Floating Figma-style comment pins on the canvas (for comments pinned to a canvas coordinate).
+function renderCommentPins() {
+  if (!commentsLayer) return;
+  const pinned = [...S.tasks.values()].filter((t) => !t.resolved && t.anchor && !(t.targets || []).some((id) => S.elements.has(id)));
+  const keep = new Set(pinned.map((t) => t.id));
+  for (const child of [...commentsLayer.children]) if (!keep.has(child.dataset.task)) child.remove();
+  for (const t of pinned) {
+    let pin = commentsLayer.querySelector(`.comment-pin[data-task="${CSS.escape(t.id)}"]`);
+    if (!pin) {
+      pin = document.createElement('button');
+      pin.type = 'button';
+      pin.dataset.task = t.id;
+      pin.onclick = (e) => { e.stopPropagation(); openCommentPopover(t.id); };
+      commentsLayer.append(pin);
+    }
+    pin.className = `comment-pin s-${t.status}${S.commentPop?.id === t.id ? ' open' : ''}`;
+    pin.style.left = `${t.anchor.x}px`;
+    pin.style.top = `${t.anchor.y}px`;
+    const isComment = t.status === 'comment';
+    const meta = isComment
+      ? (t.agent ? `For @${t.agent}` : 'Comment')
+      : `${sessionName(t)} · ${STATUS[t.status] || t.status}`;
+    pin.title = `${meta}: ${t.title}${t.titleModel ? ` (named by ${t.titleModel})` : ''}`;
+    pin.innerHTML = `${t.agent ? avatar(t.agent) : commentAvatar()}<span class="pin-body"><span class="pin-title">${esc(clip(t.title, 28))}</span><span class="pin-meta">${esc(meta)}${modelBadgeHtml(t)}</span></span>${isComment ? '<span class="pin-route">Route →</span>' : ''}`;
+  }
+}
+
+// ---- Inline comment & agent-routing popover on the canvas ----
+const commentPopover = $('#commentPopover');
+function commentScreenPoint(t) {
+  const els = (t.targets || []).map((id) => S.elements.get(id)).filter(Boolean);
+  if (els.length) {
+    const b = boundsOf(els);
+    if (b) return { x: S.cam.x + (b.x + b.w) * S.cam.z, y: S.cam.y + b.y * S.cam.z };
+  }
+  if (t.anchor) return { x: S.cam.x + t.anchor.x * S.cam.z, y: S.cam.y + t.anchor.y * S.cam.z };
+  return { x: innerWidth / 2, y: innerHeight / 2 };
+}
+function closeCommentPopover() {
+  if (!S.commentPop) return;
+  S.commentPop = null;
+  commentPopover.hidden = true;
+  renderCommentPins();
+}
+function openCommentPopover(id) {
+  const t = S.tasks.get(id);
+  if (!t) return;
+  S.commentPop = { id, agent: t.agent || S.launchers[0], access: t.access || S.defaultAccess || 'full' };
+  renderCommentPopover();
+  renderCommentPins();
+}
+function positionCommentPopover() {
+  if (!S.commentPop || commentPopover.hidden) return;
+  const t = S.tasks.get(S.commentPop.id);
+  if (!t) return closeCommentPopover();
+  const p = commentScreenPoint(t);
+  const w = commentPopover.offsetWidth || 356, h = commentPopover.offsetHeight || 260;
+  let left = p.x + 14;
+  if (left + w > innerWidth - 12) left = Math.max(12, p.x - w - 14);
+  left = Math.max(sidebarInset() + 10, Math.min(left, innerWidth - w - 12));
+  let top = p.y - 24;
+  if (top + h > innerHeight - 12) top = Math.max(12, innerHeight - h - 12);
+  top = Math.max(12, top);
+  commentPopover.style.left = `${Math.round(left)}px`;
+  commentPopover.style.top = `${Math.round(top)}px`;
+}
+function renderRouteControlsHtml(selectedAgent, selectedAccess, isReroute = false) {
+  const sm = S.titleModels[selectedAgent];
+  const agentsHtml = S.launchers.map((name) =>
+    `<button type="button" class="cpop-agent${name === selectedAgent ? ' on' : ''}" data-pick-agent="${esc(name)}">${avatar(name)}<span>${esc(name)}</span></button>`).join('');
+  return `<div class="cpop-route-head"><span>${isReroute ? 'Route to another agent' : 'Route to agent'}</span>${sm ? `<span class="cpop-route-hint">names via <span class="model-pill">✦ ${esc(sm)}</span></span>` : ''}</div>
+    <div class="cpop-agents">${agentsHtml}</div>
+    <div class="cpop-route-foot">
+      <select data-route-access aria-label="Access">
+        <option value="full"${selectedAccess === 'full' ? ' selected' : ''}>Full access</option>
+        <option value="canvas"${selectedAccess === 'canvas' ? ' selected' : ''}>Canvas only</option>
+      </select>
+      <button type="button" class="cpop-route-btn" data-route-go>Route to @${esc(selectedAgent)}</button>
+    </div>`;
+}
+function renderCommentPopover() {
+  if (!S.commentPop) { commentPopover.hidden = true; return; }
+  const t = S.tasks.get(S.commentPop.id);
+  if (!t) return closeCommentPopover();
+  const selAgent = S.commentPop.agent || t.agent || S.launchers[0];
+  const selAccess = S.commentPop.access || t.access || S.defaultAccess || 'full';
+  S.commentPop.agent = selAgent;
+  S.commentPop.access = selAccess;
+  const canRoute = !ACTIVE.includes(t.status);
+  const msgsHtml = t.messages.map((m) => {
+    const who = m.from === 'you' ? 'you' : m.from === 'system' ? 'system' : 'ai';
+    const label = m.from === 'you' ? 'You' : m.from;
+    return `<li class="cpop-msg ${who}"><div class="cpop-msg-meta">${who === 'ai' ? avatar(m.from) : ''}<span>${esc(label)}</span></div><div class="cpop-msg-text">${md(m.text)}</div></li>`;
+  }).join('');
+  commentPopover.innerHTML = `
+    <div class="cpop-head">
+      ${t.agent ? avatar(t.agent) : commentAvatar()}
+      <div class="cpop-hinfo">
+        <div class="cpop-title">${esc(t.title)}${modelBadgeHtml(t)}</div>
+        <div class="cpop-sub"><span>${esc(sessionName(t))}</span><span>·</span><span class="status s-${t.status}">${STATUS[t.status] || t.status}</span></div>
+      </div>
+      <div class="cpop-acts">
+        <button type="button" data-cpop="thread" title="Open in Sessions sidebar">Thread</button>
+        <button type="button" data-cpop="delete" class="danger" title="Delete comment">Delete</button>
+        <button type="button" data-cpop="close" title="Close">✕</button>
+      </div>
+    </div>
+    <ol class="cpop-msgs">${msgsHtml}</ol>
+    ${canRoute ? `<div class="cpop-route">${renderRouteControlsHtml(selAgent, selAccess, t.status !== 'comment')}</div>` : ''}
+    <form class="cpop-reply">
+      <input type="text" placeholder="${t.status === 'comment' ? 'Add a note to this comment…' : `Reply to ${sessionName(t)}…`}" autocomplete="off" />
+      <button type="submit">Send</button>
+    </form>`;
+  commentPopover.hidden = false;
+  const list = commentPopover.querySelector('.cpop-msgs');
+  if (list) list.scrollTop = list.scrollHeight;
+  positionCommentPopover();
+}
+commentPopover.addEventListener('click', (e) => {
+  const t = S.commentPop && S.tasks.get(S.commentPop.id);
+  if (!t) return;
+  const pick = e.target.closest('[data-pick-agent]');
+  if (pick) { S.commentPop.agent = pick.dataset.pickAgent; renderCommentPopover(); return; }
+  if (e.target.closest('[data-route-go]')) {
+    routeTask(t.id, S.commentPop.agent, S.commentPop.access);
+    return;
+  }
+  const act = e.target.closest('[data-cpop]')?.dataset.cpop;
+  if (act === 'close') closeCommentPopover();
+  else if (act === 'thread') { const id = t.id; closeCommentPopover(); openThread(id); }
+  else if (act === 'delete') { fetch(`/api/tasks/${t.id}?board=${BOARD}`, { method: 'DELETE' }); closeCommentPopover(); }
+});
+commentPopover.addEventListener('change', (e) => {
+  if (e.target.matches('[data-route-access]') && S.commentPop) S.commentPop.access = e.target.value;
+});
+commentPopover.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = commentPopover.querySelector('.cpop-reply input');
+  const text = input?.value.trim();
+  if (!text || !S.commentPop) return;
+  input.value = '';
+  sendMessage(S.commentPop.id, text);
+});
+commentPopover.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') closeCommentPopover();
+});
+addEventListener('pointerdown', (e) => {
+  if (!S.commentPop) return;
+  if (e.target.closest('#commentPopover, .comment-pin, .taskpill.s-comment')) return;
+  closeCommentPopover();
+}, true);
 
 function showTaskPanel() { S.thread = null; $('#thread').hidden = true; $('#feedMain').hidden = false; if (!sectionOpen('sessions')) setSidebar(true, 'sessions'); renderFeed(); renderTasks(); }
 
 function renderTasks() {
   const all = [...S.tasks.values()];
   const active = all.filter((t) => ACTIVE.includes(t.status)).length;
+  const comments = all.filter((t) => t.status === 'comment' && !t.resolved).length;
   const needs = all.filter((t) => t.status === 'waiting' || unread(t)).length;
   const count = $('#taskCount');
-  count.hidden = !(active || needs); count.textContent = active || needs;
+  count.hidden = !(active || needs || comments); count.textContent = active || needs || comments;
   count.classList.toggle('alert', all.some((t) => t.status === 'waiting'));
   const list = $('#taskList');
   if (!list) return;
   list.innerHTML = '';
-  const tasks = all.sort((a, b) => (ACTIVE.includes(b.status) - ACTIVE.includes(a.status)) || b.updatedAt - a.updatedAt).slice(0, 50);
+  const rank = (t) => (ACTIVE.includes(t.status) ? 2 : t.status === 'comment' ? 1 : 0);
+  const tasks = all.sort((a, b) => (rank(b) - rank(a)) || b.updatedAt - a.updatedAt).slice(0, 50);
   for (const t of tasks) {
     const li = document.createElement('li');
     li.className = `task s-${t.status}`;
     const last = [...t.messages].reverse().find((m) => m.from !== 'system') || t.messages[0];
     const u = unread(t);
-    li.innerHTML = `${avatar(t.agent)}<div class="tbody"><div class="thead"><b>${esc(sessionName(t))}</b><span class="status">${STATUS[t.status] || t.status}</span>
+    li.innerHTML = `${t.agent ? avatar(t.agent) : commentAvatar()}<div class="tbody"><div class="thead"><b>${esc(sessionName(t))}</b><span class="status">${STATUS[t.status] || t.status}</span>
       ${u ? `<span class="unread">${u}</span>` : ''}<time>${new Date(t.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
-      <div class="ttitle">${esc(t.title)}</div>
+      <div class="ttitle"><span class="ttitle-txt">${esc(t.title)}</span>${modelBadgeHtml(t)}</div>
       <div class="tlast">${last && last.from !== t.messages[0].from || t.messages.length > 1 ? `<span>${last.from === 'you' ? 'You' : esc(last.from)}:</span> ${esc(last.text.replace(/\s+/g, ' ').slice(0, 140))}` : ''}</div></div>`;
     li.onclick = () => openThread(t.id);
     list.append(li);
   }
-  if (!tasks.length) list.innerHTML = '<li class="muted">Select something and press @ (or write @claude in a note) to start an agent session.</li>';
+  if (!tasks.length) list.innerHTML = '<li class="muted">Select something and press @ (or leave a comment) to start an agent session.</li>';
 }
 
 // ---- thread view: a conversation with one agent session
 S.thread = null;
+let threadRouteAgent = null, threadRouteAccess = null;
 function openThread(id) {
   if (!S.tasks.has(id)) return;
   S.thread = id;
+  const t = S.tasks.get(id);
+  threadRouteAgent = t.agent || S.launchers[0];
+  threadRouteAccess = t.access || S.defaultAccess || 'full';
   if (!sectionOpen('sessions')) setSidebar(true, 'sessions');
   $('#feedMain').hidden = true;
   $('#thread').hidden = false;
@@ -2167,12 +2441,21 @@ function md(text) {
 }
 function renderThread(scroll) {
   const t = S.tasks.get(S.thread); if (!t) return;
-  $('#threadWho').innerHTML = `${avatar(t.agent)}<b>${esc(sessionName(t))}</b><span class="status s-${t.status}">${STATUS[t.status] || t.status}</span>`;
-  $('#threadTitle').textContent = t.title;
+  $('#threadWho').innerHTML = `${t.agent ? avatar(t.agent) : commentAvatar()}<b>${esc(sessionName(t))}</b><span class="status s-${t.status}">${STATUS[t.status] || t.status}</span>`;
+  $('#threadTitle').innerHTML = `${esc(t.title)}${modelBadgeHtml(t)}`;
   $('#threadStop').hidden = !ACTIVE.includes(t.status);
   $('#threadDelete').hidden = ACTIVE.includes(t.status);
-  $('#threadFocus').hidden = !t.targets.some((id) => S.elements.has(id));
+  $('#threadFocus').hidden = !(t.targets.some((id) => S.elements.has(id)) || t.anchor);
   $('#threadLog').hidden = !t.dispatch;
+  const routeBox = $('#threadRoute');
+  if (t.status === 'comment') {
+    threadRouteAgent = threadRouteAgent || t.agent || S.launchers[0];
+    threadRouteAccess = threadRouteAccess || t.access || S.defaultAccess || 'full';
+    routeBox.innerHTML = renderRouteControlsHtml(threadRouteAgent, threadRouteAccess, false);
+    routeBox.hidden = false;
+  } else {
+    routeBox.hidden = true;
+  }
   const box = $('#threadMsgs');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.innerHTML = '';
@@ -2187,12 +2470,23 @@ function renderThread(scroll) {
   }
   if (ACTIVE.includes(t.status) && t.status !== 'waiting') box.insertAdjacentHTML('beforeend', `<li class="msg ai typing">${avatar(t.agent)}<div class="bubble"><i></i><i></i><i></i></div></li>`);
   if (scroll || atBottom) box.scrollTop = box.scrollHeight;
-  $('#threadInput').placeholder = t.status === 'waiting' ? `Answer ${sessionName(t)}…`
+  $('#threadInput').placeholder = t.status === 'comment' ? 'Add a note to this comment…'
+    : t.status === 'waiting' ? `Answer ${sessionName(t)}…`
     : ACTIVE.includes(t.status) ? `Message ${sessionName(t)} while it works…`
     : t.dispatch ? `Reply to continue ${sessionName(t)}…` : `Message ${sessionName(t)}…`;
   markSeen(t);
   renderTasks();
 }
+$('#threadRoute').addEventListener('click', (e) => {
+  const t = S.thread && S.tasks.get(S.thread);
+  if (!t) return;
+  const pick = e.target.closest('[data-pick-agent]');
+  if (pick) { threadRouteAgent = pick.dataset.pickAgent; renderThread(); return; }
+  if (e.target.closest('[data-route-go]')) routeTask(t.id, threadRouteAgent, threadRouteAccess);
+});
+$('#threadRoute').addEventListener('change', (e) => {
+  if (e.target.matches('[data-route-access]')) threadRouteAccess = e.target.value;
+});
 $('#threadForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = $('#threadInput').value.trim();
@@ -2209,8 +2503,10 @@ $('#threadBack').onclick = showTaskPanel;
 $('#threadDelete').onclick = () => { if (confirm('Delete this session and its conversation?')) fetch(`/api/tasks/${S.thread}?board=${BOARD}`, { method: 'DELETE' }); };
 $('#threadStop').onclick = () => fetch(`/api/tasks/${S.thread}/cancel?board=${BOARD}`, { method: 'POST' });
 $('#threadFocus').onclick = () => {
-  const t = S.tasks.get(S.thread); const els = t.targets.map((id) => S.elements.get(id)).filter(Boolean);
-  if (els.length) { fitTo(boundsOf(els), 1.25); flash(t.targets, t.agent); }
+  const t = S.tasks.get(S.thread);
+  const els = t.targets.map((id) => S.elements.get(id)).filter(Boolean);
+  if (els.length) { fitTo(boundsOf(els), 1.25); flash(t.targets, t.agent || 'you'); }
+  else if (t.anchor) centreOn(t.anchor);
 };
 $('#threadLog').onclick = async () => {
   const t = S.tasks.get(S.thread);
@@ -2448,6 +2744,7 @@ const DEL_KBD = IS_MAC ? '⌫' : 'Del';
 const CTX_ICON = {
   ...TYPE_ICON,
   at: '<circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.5 6.9"/>',
+  comment: '<path d="M21 11.5a8.4 8.4 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.4 8.4 0 01-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.4 8.4 0 013.8-.9h.5a8.5 8.5 0 018 8z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   shapes: '<rect x="3.5" y="10.5" width="9" height="9" rx="1.5"/><circle cx="15.5" cy="8.5" r="4.5"/>',
   paste: '<rect x="8" y="4" width="8" height="4" rx="1"/><path d="M8 6H6a2 2 0 00-2 2v11a2 2 0 002 2h12a2 2 0 002-2V8a2 2 0 00-2-2h-2"/>',
@@ -2686,21 +2983,22 @@ function copyReference(ids) {
   copyText(text).then((ok) => toast(ok ? 'Reference copied. Paste it to your agent.' : 'Could not copy to the clipboard'));
 }
 
-function tagAgentMenuItem(ids) {
+function tagAgentMenuItem(ids, w) {
   const n = ids.length;
   const label = n ? `Tag agent (${n} selected)…` : 'Tag agent…';
   const agents = taggableAgents();
   const submenu = [
-    { id: 'tag-dialog', label: 'Choose agent & prompt…', icon: CTX_ICON.at, action: () => openTag(ids) },
+    { id: 'tag-dialog', label: 'Choose agent & prompt…', icon: CTX_ICON.at, action: () => openTag(ids, undefined, { anchor: w }) },
+    { id: 'leave-comment', label: 'Leave as comment…', icon: CTX_ICON.comment, action: () => openTag(ids, undefined, { anchor: w }) },
     ...(agents.length ? [
       { sep: true },
       ...agents.map((name) => {
         const busy = [...S.tasks.values()].filter((t) => t.agent === name && ACTIVE.includes(t.status)).length;
-        return { id: `tag-${name}`, label: `@${name}`, avatar: name, meta: busy ? `${busy} working` : '', action: () => openTag(ids, name) };
+        return { id: `tag-${name}`, label: `@${name}`, avatar: name, meta: busy ? `${busy} working` : '', action: () => openTag(ids, name, { anchor: w }) };
       }),
     ] : []),
   ];
-  return { id: 'tag', label, icon: CTX_ICON.at, kbd: '@', accent: true, action: () => openTag(ids), submenu };
+  return { id: 'tag', label, icon: CTX_ICON.at, kbd: '@', accent: true, action: () => openTag(ids, undefined, { anchor: w }), submenu };
 }
 
 function boardSubmenuItems(name) {
@@ -2723,7 +3021,7 @@ function selectionMenuItems(ids, w) {
   const canEdit = single && single.type !== 'arrow' && single.type !== 'draw';
   return [
     { head: single ? describe(single) : `${ids.length} elements selected` },
-    tagAgentMenuItem(ids),
+    tagAgentMenuItem(ids, w),
     { id: 'copy-ref', label: 'Copy reference', icon: CTX_ICON.ref, action: () => copyReference(ids) },
     { sep: true },
     ...(canEdit ? [{ id: 'edit', label: 'Edit text', icon: CTX_ICON.edit, kbd: '↵', action: () => startEdit(single.id) }] : []),
@@ -2759,7 +3057,8 @@ function canvasMenuItems(w) {
     { id: 'redo', label: 'Redo', icon: CTX_ICON.redo, kbd: `${SHIFT_KBD}${MOD_KBD}Z`, disabled: !S.redo.length, action: () => undoRedo(true) },
     { id: 'select-all', label: 'Select all', icon: CTX_ICON.selectAll, kbd: `${MOD_KBD}A`, disabled: !S.elements.size, action: () => { S.selection = new Set(S.elements.keys()); renderSelection(); sendPresence(); } },
     { sep: true },
-    tagAgentMenuItem(selIds),
+    tagAgentMenuItem(selIds, w),
+    { id: 'leave-comment-here', label: 'Leave comment here…', icon: CTX_ICON.comment, action: () => openTag([], undefined, { anchor: w }) },
     { id: 'copy-md', label: 'Copy as Markdown', icon: CTX_ICON.md, disabled: !S.elements.size, action: () => copyBoardMarkdown(BOARD) },
     { sep: true },
     { id: 'zoom-fit', label: 'Zoom to fit', icon: CTX_ICON.fit, kbd: `${SHIFT_KBD}1`, action: () => fitTo(boundsOf([...S.elements.values()])) },

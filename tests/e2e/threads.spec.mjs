@@ -304,6 +304,115 @@ test.describe('agy (Antigravity)', () => {
   });
 });
 
+test.describe('comments, routing, and small-model session naming', () => {
+  test('tagging can be left as a canvas comment and routed to an agent, auto-named by its small model', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Pricing hero' }], 'you');
+    await open(page, board);
+
+    // Select element -> @ opens tag dialog showing small-model naming hint (no manual name input).
+    await page.locator(`[data-id="${target.id}"]`).click();
+    await page.keyboard.press('Shift+Digit2');
+    await expect(page.locator('#tagDialog')).toBeVisible();
+    await page.locator('.tagagent', { hasText: 'claude' }).click();
+    await expect(page.locator('#tagNamingHint')).toContainText('haiku');
+    await page.locator('.tagagent', { hasText: 'agy' }).click();
+    await expect(page.locator('#tagNamingHint')).toContainText('gemini-3.8-flash-low');
+    await page.locator('#tagPrompt').fill('tighten hero spacing and contrast');
+    await page.locator('#tagComment').click();
+
+    // Comment is left on the element without starting any agent yet.
+    const pill = page.locator(`[data-id="${target.id}"] .taskpill.s-comment`);
+    await expect(pill).toBeVisible();
+    await expect(pill).toContainText('Route →');
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    const [saved] = await session(request, board);
+    expect(saved.status).toBe('comment');
+    expect(saved.agent).toBeNull();
+    expect(saved.dispatch).toBe(false);
+
+    // Route the comment to Claude right from the inline popover.
+    await pop.locator('[data-pick-agent="claude"]').click();
+    await expect(pop).toContainText('haiku');
+    await pop.locator('[data-route-go]').click();
+
+    // Claude runs and Haiku auto-names the session.
+    await expect.poll(() => status(request, board, saved.id), { timeout: 15_000 }).toBe('done');
+    const done = await session(request, board, saved.id);
+    expect(done.agent).toBe('claude');
+    expect(done.titleState).toBe('named');
+    expect(done.titleModel).toBe('haiku');
+    expect(done.title).toBe('Tighten Hero Spacing And');
+    await expect(pop).toContainText('✦ haiku');
+
+    // Sessions sidebar displays the auto-generated title + model badge.
+    await page.locator('#rail [data-section="sessions"]').click();
+    await expect(page.locator('#taskList li', { hasText: 'Tighten Hero Spacing And' })).toContainText('haiku');
+  });
+
+  test('right-clicking empty canvas leaves a floating comment pin routable to any harness', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+
+    await page.mouse.click(560, 340, { button: 'right' });
+    await page.locator('#ctxMenu [data-act="leave-comment-here"]').click();
+    await expect(page.locator('#tagDialog')).toBeVisible();
+    await page.locator('#tagPrompt').fill('explore onboarding checklist layout');
+    await page.locator('#tagComment').click();
+
+    const pin = page.locator('#commentsLayer .comment-pin');
+    await expect(pin).toBeVisible();
+    await expect(pin).toContainText('Route →');
+
+    // Route to Antigravity (agy) -> auto-named by gemini-3.8-flash-low.
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    await pop.locator('[data-pick-agent="agy"]').click();
+    await expect(pop).toContainText('gemini-3.8-flash-low');
+    await pop.locator('[data-route-go]').click();
+
+    const [saved] = await session(request, board);
+    await expect.poll(() => status(request, board, saved.id), { timeout: 15_000 }).toBe('done');
+    const done = await session(request, board, saved.id);
+    expect(done.agent).toBe('agy');
+    expect(done.titleState).toBe('named');
+    expect(done.titleModel).toBe('gemini-3.8-flash-low');
+    await expect(pin).toContainText('gemini-3.8-flash-low');
+  });
+
+  test('inline @mention can be left as a comment instead of launching immediately', async ({ page, request }, info) => {
+    const board = boardFor(info);
+    await open(page, board);
+    await page.keyboard.press('n');
+    await page.mouse.click(500, 300);
+    await page.keyboard.type('@codex audit navigation states');
+
+    const commentChip = page.locator('#mentionCommentChip');
+    await expect(commentChip).toBeVisible();
+    await commentChip.click();
+
+    const [note] = await waitForElements(request, board, 'note');
+    await expect.poll(async () => (await session(request, board)).length).toBe(1);
+    const [saved] = await session(request, board);
+    expect(saved.status).toBe('comment');
+    expect(saved.agent).toBe('codex');
+    expect(saved.dispatch).toBe(false);
+    await expect(page.locator(`[data-id="${note.id}"] .taskpill.s-comment`)).toContainText('For @codex');
+
+    // Route from the comment popover -> Codex runs and its small model names the session.
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
+    await expect(pop).toContainText('gpt-6-luna');
+    await pop.locator('[data-route-go]').click();
+    await expect.poll(() => status(request, board, saved.id), { timeout: 15_000 }).toBe('done');
+    const done = await session(request, board, saved.id);
+    expect(done.titleState).toBe('named');
+    expect(done.titleModel).toBe('gpt-6-luna');
+    expect(done.title).toBe('Audit Navigation States');
+  });
+});
+
 test.describe('active agents bar and quick view', () => {
   test('hides generic agent icon, shows agent logos, and gives a quick view into active work', async ({ page, request }, info) => {
     const board = boardFor(info);

@@ -18,6 +18,7 @@
         </defs>
       </svg>
       <div id="overlay"></div>
+      <div id="commentsLayer"></div>
       <div id="hoverbox" class="hoverbox" hidden></div>
     </div>
     <div id="marquee" hidden></div>
@@ -83,6 +84,7 @@
           <button id="threadDelete" class="danger" title="Delete this session and its thread">Delete</button>
         </div>
         <div id="threadTitle" class="thread-title"></div>
+        <div id="threadRoute" class="thread-route" hidden></div>
         <ol id="threadMsgs" class="msgs"></ol>
         <form id="threadForm" class="composer">
           <textarea id="threadInput" rows="2" placeholder="Message…"></textarea>
@@ -131,7 +133,7 @@
     <button data-tool="frame" title="Frame / screen (F)">
       <svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg></button>
     <span class="sep"></span>
-    <button id="tagBtn" title="Tag an agent (@)">
+    <button id="tagBtn" title="Tag an agent or leave comment (@)">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.5 6.9"/></svg></button>
   </nav>
 
@@ -159,11 +161,17 @@
       <h3>Tag an agent</h3>
       <p id="tagTargets" class="muted"></p>
       <div id="tagAgents" class="tagagents"></div>
+      <div id="tagNamingHint" class="tag-naming-hint"></div>
       <div class="tagsession"><label for="tagSession" class="muted">Session</label><select id="tagSession"></select></div>
       <div class="tagsession" id="tagAccessRow"><label for="tagAccess" class="muted">Access</label><select id="tagAccess"><option value="full">Full (shell, files, web)</option><option value="canvas">Canvas only (read-only)</option></select></div>
-      <textarea id="tagPrompt" rows="4" placeholder="What should it do? e.g. Turn these notes into a flow, or mock this screen up in HTML"></textarea>
+      <textarea id="tagPrompt" rows="4" placeholder="What should it do? e.g. Turn these notes into a flow, or leave a comment to route later"></textarea>
       <label class="muted"><input type="checkbox" id="tagRun" checked> Start it now in the background</label>
-      <div class="row"><button value="cancel" formnovalidate>Cancel</button><button id="tagSend" value="send" class="primary">Send <kbd>⌘↵</kbd></button></div>
+      <div class="row">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <span class="grow"></span>
+        <button id="tagComment" value="comment" class="comment-btn" title="Leave a comment pin on the canvas that you can route to any agent later">Leave as comment</button>
+        <button id="tagSend" value="send" class="primary">Send <kbd>⌘↵</kbd></button>
+      </div>
     </form>
   </dialog>
 
@@ -202,6 +210,8 @@
 
   <div id="mentionMenu" class="mention-menu" role="listbox" aria-label="Tag an agent" hidden></div>
   <button id="mentionChip" class="mention-chip" type="button" hidden></button>
+  <button id="mentionCommentChip" class="mention-chip mention-comment-chip" type="button" hidden></button>
+  <div id="commentPopover" class="comment-pop" role="dialog" aria-label="Canvas comment" hidden></div>
   <div id="toast" class="toast" hidden></div>
   <script type="module" src="/app.js"></script>
 </body>
