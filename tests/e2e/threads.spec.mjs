@@ -121,7 +121,7 @@ test.describe('threads', () => {
       await expect(claudeRow.locator('[data-access="full"]')).toHaveAttribute('aria-pressed', 'true');
       await claudeRow.locator('[data-access="canvas"]').click();
       await expect(claudeRow.locator('[data-access="canvas"]')).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.locator('#settingsSaved')).toBeVisible();
+      await expect(claudeRow.locator('[data-row-saved="claude"]')).toHaveClass(/show/);
       await page.locator('#settingsDialog button', { hasText: 'Done' }).click();
       await expect(page.locator('#settingsDialog')).toBeHidden();
 
@@ -327,36 +327,33 @@ test.describe('agy (Antigravity)', () => {
 });
 
 test.describe('comments, routing, and small-model session naming', () => {
-  test('tagging can be left as a canvas comment and routed to an agent, auto-named by its small model', async ({ page, request }, info) => {
+  test('leaving a comment on an element drops a pin that can be routed to an agent and auto-named by its small model', async ({ page, request }, info) => {
     const board = boardFor(info);
     const [target] = await agentAdd(request, board, [{ type: 'note', x: 0, y: 0, text: 'Pricing hero' }], 'you');
     await open(page, board);
 
-    // Select element -> @ opens tag dialog showing small-model naming hint (no manual name input).
+    // Select element -> @ opens minimal comment bubble with no agent preselected; Enter posts a comment.
     await page.locator(`[data-id="${target.id}"]`).click();
     await page.keyboard.press('Shift+Digit2');
     await expect(page.locator('#tagDialog')).toBeVisible();
-    await page.locator('.tagagent', { hasText: 'claude' }).click();
-    await expect(page.locator('#tagNamingHint')).toContainText('haiku');
-    await page.locator('.tagagent', { hasText: 'agy' }).click();
-    await expect(page.locator('#tagNamingHint')).toContainText('gemini-3.8-flash-low');
+    await expect(page.locator('#tagComment')).toBeVisible();
+    await expect(page.locator('#tagSend')).toBeHidden();
     await page.locator('#tagPrompt').fill('tighten hero spacing and contrast');
-    await page.locator('#tagComment').click();
+    await page.keyboard.press('Enter');
 
-    // Comment is left on the element without starting any agent yet.
-    const pill = page.locator(`[data-id="${target.id}"] .taskpill.s-comment`);
-    await expect(pill).toBeVisible();
-    await expect(pill).toContainText('Route →');
-    const pop = page.locator('#commentPopover');
-    await expect(pop).toBeVisible();
+    // A Figma-style teardrop pin sits on the element; no agent has started yet.
+    const pin = page.locator('#commentsLayer .comment-pin');
+    await expect(pin).toBeVisible();
     const [saved] = await session(request, board);
     expect(saved.status).toBe('comment');
     expect(saved.agent).toBeNull();
     expect(saved.dispatch).toBe(false);
 
-    // Route the comment to Claude right from the inline popover.
+    // Click the pin -> open thread card -> pick Claude avatar -> route!
+    await pin.click();
+    const pop = page.locator('#commentPopover');
+    await expect(pop).toBeVisible();
     await pop.locator('[data-pick-agent="claude"]').click();
-    await expect(pop).toContainText('haiku');
     await pop.locator('[data-route-go]').click();
 
     // Claude runs and Haiku auto-names the session.
@@ -366,32 +363,32 @@ test.describe('comments, routing, and small-model session naming', () => {
     expect(done.titleState).toBe('named');
     expect(done.titleModel).toBe('haiku');
     expect(done.title).toBe('Tighten Hero Spacing And');
-    await expect(pop).toContainText('✦ haiku');
+    await expect(pop).toContainText('named by haiku');
 
     // Sessions sidebar displays the auto-generated title + model badge.
     await page.locator('#rail [data-section="sessions"]').click();
     await expect(page.locator('#taskList li', { hasText: 'Tighten Hero Spacing And' })).toContainText('haiku');
   });
 
-  test('right-clicking empty canvas leaves a floating comment pin routable to any harness', async ({ page, request }, info) => {
+  test('comment tool (C) places a pin on canvas that can be routed or resolved', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
 
-    await page.mouse.click(560, 340, { button: 'right' });
-    await page.locator('#ctxMenu [data-act="leave-comment-here"]').click();
+    // Press C to enter comment tool and click empty canvas.
+    await page.keyboard.press('c');
+    await page.mouse.click(560, 340);
     await expect(page.locator('#tagDialog')).toBeVisible();
     await page.locator('#tagPrompt').fill('explore onboarding checklist layout');
-    await page.locator('#tagComment').click();
+    await page.keyboard.press('Enter');
 
     const pin = page.locator('#commentsLayer .comment-pin');
     await expect(pin).toBeVisible();
-    await expect(pin).toContainText('Route →');
 
-    // Route to Antigravity (agy) -> auto-named by gemini-3.8-flash-low.
+    // Click pin -> pick Antigravity (agy) -> route -> auto-named by gemini-3.8-flash-low.
+    await pin.click();
     const pop = page.locator('#commentPopover');
     await expect(pop).toBeVisible();
     await pop.locator('[data-pick-agent="agy"]').click();
-    await expect(pop).toContainText('gemini-3.8-flash-low');
     await pop.locator('[data-route-go]').click();
 
     const [saved] = await session(request, board);
@@ -400,10 +397,15 @@ test.describe('comments, routing, and small-model session naming', () => {
     expect(done.agent).toBe('agy');
     expect(done.titleState).toBe('named');
     expect(done.titleModel).toBe('gemini-3.8-flash-low');
-    await expect(pin).toContainText('gemini-3.8-flash-low');
+    await expect(pop).toContainText('named by gemini-3.8-flash-low');
+
+    // Resolve hides the pin cleanly.
+    await pop.locator('[data-cpop="resolve"]').click();
+    await expect(pin).toBeHidden();
+    expect((await session(request, board, saved.id)).resolved).toBe(true);
   });
 
-  test('inline @mention can be left as a comment instead of launching immediately', async ({ page, request }, info) => {
+  test('inline @mention can be left as a comment pin instead of launching immediately', async ({ page, request }, info) => {
     const board = boardFor(info);
     await open(page, board);
     await page.keyboard.press('n');
@@ -414,18 +416,20 @@ test.describe('comments, routing, and small-model session naming', () => {
     await expect(commentChip).toBeVisible();
     await commentChip.click();
 
-    const [note] = await waitForElements(request, board, 'note');
+    await waitForElements(request, board, 'note');
     await expect.poll(async () => (await session(request, board)).length).toBe(1);
     const [saved] = await session(request, board);
     expect(saved.status).toBe('comment');
     expect(saved.agent).toBe('codex');
     expect(saved.dispatch).toBe(false);
-    await expect(page.locator(`[data-id="${note.id}"] .taskpill.s-comment`)).toContainText('For @codex');
 
-    // Route from the comment popover -> Codex runs and its small model names the session.
+    const pin = page.locator('#commentsLayer .comment-pin');
+    await expect(pin).toBeVisible();
+    await pin.click();
+
+    // Codex is already pre-selected in the thread popover -> click send to route.
     const pop = page.locator('#commentPopover');
     await expect(pop).toBeVisible();
-    await expect(pop).toContainText('gpt-6-luna');
     await pop.locator('[data-route-go]').click();
     await expect.poll(() => status(request, board, saved.id), { timeout: 15_000 }).toBe('done');
     const done = await session(request, board, saved.id);

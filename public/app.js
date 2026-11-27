@@ -1465,6 +1465,16 @@ stage.addEventListener('pointerdown', (e) => {
   }
 
   const t = S.tool;
+  if (t === 'comment') {
+    e.preventDefault();
+    const hit = elementAt(e.clientX, e.clientY);
+    const targetIds = hit && hit.type !== 'frame' ? [hit.id] : [];
+    const anchor = targetIds.length
+      ? { x: w.x, y: w.y, dx: w.x - hit.x, dy: w.y - hit.y }
+      : { x: w.x, y: w.y };
+    openTag(targetIds, null, { anchor });
+    return;
+  }
   if (t === 'note' || t === 'text') {
     e.preventDefault(); // keep the click from moving focus off the new note's text
     const el = t === 'note' ? newEl('note', { x: w.x - 110, y: w.y - 90, w: 220, h: 180, color: 'yellow', text: '' })
@@ -1629,7 +1639,7 @@ stage.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 // ---------------------------------------------------------------------------- keyboard
-const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', f: 'frame' };
+const TOOL_KEYS = { v: 'select', h: 'hand', n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', f: 'frame', c: 'comment' };
 addEventListener('keydown', (e) => {
   if (typeof handleCtxMenuKey === 'function' && handleCtxMenuKey(e)) return;
   if (S.editing || e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], dialog')) return;
@@ -2078,19 +2088,19 @@ async function createTask(agent, prompt, targets, dispatch, open = false, access
   refreshWorking();
   for (const id of r.targets || []) { const el = S.elements.get(id), n = nodes.get(id); if (el && n) renderTaskPill(n, el); }
   if (isComment) {
-    toast('Comment left on canvas. Route it to an agent anytime.', () => openCommentPopover(r.id));
-    if (opts.openPopover !== false) openCommentPopover(r.id);
+    toast('Comment posted', () => openCommentPopover(r.id));
+    if (opts.openPopover) openCommentPopover(r.id);
   } else {
     toast(dispatch ? `Started ${agent} #${r.n}.` : `Queued for ${agent}. Ask it to check its canvas tasks.`, () => openThread(r.id));
     if (open) openThread(r.id);
   }
   return r;
 }
-async function routeTask(id, agent, access) {
+async function routeTask(id, agent, access, prompt) {
   const r = await fetch(`/api/tasks/${id}/route?board=${BOARD}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ agent, ...(access ? { access } : {}) }),
+    body: JSON.stringify({ agent, ...(access ? { access } : {}), ...(prompt ? { prompt } : {}) }),
   }).then((x) => x.json()).catch((e) => ({ error: e.message }));
   if (r.error) return toast(r.error);
   S.tasks.set(r.id, r);
@@ -2101,8 +2111,23 @@ async function routeTask(id, agent, access) {
   for (const tid of r.targets || []) { const el = S.elements.get(tid), n = nodes.get(tid); if (el && n) renderTaskPill(n, el); }
   if (S.commentPop?.id === r.id) renderCommentPopover();
   if (S.thread === r.id) renderThread();
-  const sm = S.titleModels[agent];
-  toast(`Routed to ${sessionName(r)}${sm ? ` · naming with ${sm}` : ''}.`, () => openThread(r.id));
+  toast(`Sent to ${sessionName(r)}`, () => openThread(r.id));
+  return r;
+}
+async function resolveTask(id, resolved = true) {
+  const r = await fetch(`/api/tasks/${id}/resolve?board=${BOARD}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ resolved }),
+  }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  S.tasks.set(r.id, r);
+  if (resolved && S.commentPop?.id === id) closeCommentPopover();
+  renderTasks();
+  renderCommentPins();
+  for (const tid of r.targets || []) { const el = S.elements.get(tid), n = nodes.get(tid); if (el && n) renderTaskPill(n, el); }
+  if (resolved) toast('Comment resolved · Undo', () => resolveTask(id, false));
+  else toast('Comment reopened');
   return r;
 }
 async function sendMessage(id, text) {
@@ -2116,39 +2141,83 @@ const sessionName = (t) => (t.agent ? `${t.agent} #${t.n || 1}` : 'Comment');
 const ACTIVE = ['queued', 'running', 'waiting'];
 const STATUS = { comment: 'comment', queued: 'starting…', running: 'working…', waiting: 'needs you', done: 'done', failed: 'failed', cancelled: 'stopped' };
 
+function relTime(ts) {
+  const s = Math.max(0, Math.round((Date.now() - (ts || Date.now())) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.round(h / 24)}d`;
+}
+function autoGrow(ta) {
+  if (!ta) return;
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(132, Math.max(24, ta.scrollHeight))}px`;
+}
+function shortToastText(text) {
+  return String(text || '')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, (u) => u.slice(0, 8))
+    .replace(/\s+/g, ' ')
+    .slice(0, 96);
+}
+function taskWorldPoint(t) {
+  const els = (t.targets || []).map((id) => S.elements.get(id)).filter(Boolean);
+  if (els.length) {
+    const first = els[0];
+    if (t.anchor && Number.isFinite(t.anchor.dx) && Number.isFinite(t.anchor.dy) && first.x != null) {
+      return { x: first.x + t.anchor.dx, y: first.y + t.anchor.dy };
+    }
+    const b = boundsOf(els);
+    if (b) return { x: b.x + b.w - 4, y: b.y + 4 };
+  }
+  if (t.anchor && Number.isFinite(t.anchor.x)) return { x: t.anchor.x, y: t.anchor.y };
+  return null;
+}
+
 let tagAgent = null, tagTargets = [], tagAnchor = null, tagOpen = false;
 const tagComposer = $('#tagDialog');
 let composerPinNode = null;
 
+function composerWorldPoint() {
+  const els = tagTargets.map((id) => S.elements.get(id)).filter(Boolean);
+  if (els.length) {
+    const first = els[0];
+    if (tagAnchor && Number.isFinite(tagAnchor.dx) && Number.isFinite(tagAnchor.dy) && first.x != null) {
+      return { x: first.x + tagAnchor.dx, y: first.y + tagAnchor.dy };
+    }
+    const b = boundsOf(els);
+    if (b) return { x: b.x + b.w - 4, y: b.y + 4 };
+  }
+  return tagAnchor || viewCenter();
+}
+function syncComposerTargetOutline() {
+  for (const n of nodes.values()) n.classList.remove('comment-target');
+  if (!tagOpen) return;
+  for (const id of tagTargets) nodes.get(id)?.classList.add('comment-target');
+}
 function renderComposerPin() {
   if (composerPinNode) { composerPinNode.remove(); composerPinNode = null; }
-  if (!tagOpen || tagTargets.length || !tagAnchor || !commentsLayer) return;
+  syncComposerTargetOutline();
+  if (!tagOpen || !commentsLayer) return;
+  const pt = composerWorldPoint();
   composerPinNode = document.createElement('div');
   composerPinNode.className = 'composer-pin';
-  composerPinNode.style.left = `${tagAnchor.x}px`;
-  composerPinNode.style.top = `${tagAnchor.y}px`;
-  composerPinNode.innerHTML = '<svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.4 8.4 0 01-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.4 8.4 0 013.8-.9h.5a8.5 8.5 0 018 8z"/></svg>';
+  composerPinNode.style.left = `${pt.x}px`;
+  composerPinNode.style.top = `${pt.y}px`;
+  composerPinNode.innerHTML = tagAgent ? avatar(tagAgent) : avatar('you');
   commentsLayer.append(composerPinNode);
 }
 function positionTagComposer() {
   if (!tagOpen || tagComposer.hidden) return;
-  let px, py;
-  const els = tagTargets.map((id) => S.elements.get(id)).filter(Boolean);
-  if (els.length) {
-    const b = boundsOf(els);
-    px = b ? S.cam.x + (b.x + b.w) * S.cam.z : innerWidth / 2;
-    py = b ? S.cam.y + b.y * S.cam.z : innerHeight / 2;
-  } else if (tagAnchor) {
-    px = S.cam.x + tagAnchor.x * S.cam.z;
-    py = S.cam.y + tagAnchor.y * S.cam.z;
-  } else {
-    px = innerWidth / 2; py = innerHeight / 2;
-  }
-  const w = tagComposer.offsetWidth || 348, h = tagComposer.offsetHeight || 220;
-  let left = px + 14;
-  if (left + w > innerWidth - 12) left = Math.max(12, px - w - 14);
+  const pt = composerWorldPoint();
+  const px = S.cam.x + pt.x * S.cam.z;
+  const py = S.cam.y + pt.y * S.cam.z;
+  const w = tagComposer.offsetWidth || 320, h = tagComposer.offsetHeight || 110;
+  let left = px + 38;
+  if (left + w > innerWidth - 12) left = Math.max(12, px - w - 12);
   left = Math.max(sidebarInset() + 10, Math.min(left, innerWidth - w - 12));
-  let top = py - 24;
+  let top = py - 30;
   if (top + h > innerHeight - 12) top = Math.max(12, innerHeight - h - 12);
   top = Math.max(12, top);
   tagComposer.style.left = `${Math.round(left)}px`;
@@ -2159,71 +2228,105 @@ function closeTagComposer() {
   tagOpen = false;
   tagComposer.hidden = true;
   if (composerPinNode) { composerPinNode.remove(); composerPinNode = null; }
+  syncComposerTargetOutline();
 }
-function updateTagNamingHint() {
-  const box = $('#tagNamingHint');
-  if (!box) return;
+function syncTagComposerUi() {
+  const token = $('#tagToken');
+  if (tagAgent) {
+    token.hidden = false;
+    token.innerHTML = `${avatar(tagAgent)}<span>@${esc(tagAgent)}</span><button type="button" aria-label="Remove agent" title="Remove @${esc(tagAgent)}">×</button>`;
+  } else {
+    token.hidden = true;
+    token.innerHTML = '';
+  }
+  for (const b of $('#tagAgents').children) b.classList.toggle('on', b.dataset.agent === tagAgent);
+  const hasText = !!$('#tagPrompt').value.trim();
   const continuing = !!$('#tagSession').value;
-  $('#tagComment').hidden = continuing;
-  $('#tagSend').innerHTML = continuing
-    ? `Send <kbd>${IS_MAC ? '⌘↵' : 'Ctrl↵'}</kbd>`
-    : `Route to @${esc(tagAgent)} <kbd>${IS_MAC ? '⌘↵' : 'Ctrl↵'}</kbd>`;
-  if (continuing) { box.hidden = true; return; }
-  const sm = tagAgent && S.titleModels[tagAgent];
-  box.hidden = false;
-  box.innerHTML = sm
-    ? `<span>Auto-named by</span><span class="model-pill">✦ ${esc(sm)}</span>`
-    : '<span>Quick-select an agent or leave as a comment</span>';
+  const commentBtn = $('#tagComment');
+  const sendBtn = $('#tagSend');
+  if (tagAgent) {
+    commentBtn.hidden = true;
+    sendBtn.hidden = false;
+    sendBtn.disabled = !hasText;
+    sendBtn.title = continuing ? 'Reply in session (↵)' : `Send to ${tagAgent} (↵)`;
+    sendBtn.setAttribute('aria-label', sendBtn.title);
+  } else {
+    commentBtn.hidden = false;
+    commentBtn.disabled = !hasText;
+    sendBtn.hidden = true;
+  }
+  renderComposerPin();
 }
 function fillSessions() {
   const sel = $('#tagSession');
   const row = $('#tagSessionRow');
+  if (!tagAgent) {
+    sel.innerHTML = '<option value=""></option>';
+    row.hidden = true;
+    syncTagComposerUi();
+    return;
+  }
   const mine = [...S.tasks.values()].filter((t) => t.agent === tagAgent && t.status !== 'comment').sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
   sel.innerHTML = `<option value="">New ${esc(tagAgent)} session</option>` + mine.map((t) =>
     `<option value="${esc(t.id)}">Continue ${esc(sessionName(t))}: ${esc(t.title)} (${STATUS[t.status] || t.status})</option>`).join('');
   row.hidden = mine.length === 0;
-  updateTagNamingHint();
+  syncTagComposerUi();
 }
-function openTag(ids, agent, opts = {}) {
+function openTag(ids, agent = null, opts = {}) {
   if (typeof closeAgentsPop === 'function') closeAgentsPop();
   closeCommentPopover();
   tagTargets = ids.filter((id) => S.elements.has(id));
   tagAnchor = opts.anchor || (!tagTargets.length ? viewCenter() : null);
-  tagAgent = agent || tagAgent || S.launchers[0];
+  tagAgent = agent || null;
   tagOpen = true;
   const box = $('#tagAgents');
   box.innerHTML = '';
   for (const name of S.launchers) {
     const b = document.createElement('button');
     b.type = 'button';
+    b.dataset.agent = name;
     b.className = `tagagent${name === tagAgent ? ' on' : ''}`;
-    const busy = [...S.tasks.values()].filter((t) => t.agent === name && ACTIVE.includes(t.status)).length;
-    b.innerHTML = `${avatar(name)}<span>${esc(name)}</span>${busy ? `<small>${busy}</small>` : ''}`;
-    b.onclick = () => { tagAgent = name; for (const x of box.children) x.classList.toggle('on', x === b); fillSessions(); positionTagComposer(); $('#tagPrompt').focus(); };
+    const sm = S.titleModels[name];
+    b.title = sm ? `@${name} · auto-named by ${sm}` : `@${name}`;
+    b.setAttribute('aria-label', name);
+    b.innerHTML = `${avatar(name)}<span class="sr-only">${esc(name)}</span>`;
+    b.onclick = () => {
+      tagAgent = tagAgent === name ? null : name;
+      fillSessions();
+      positionTagComposer();
+      $('#tagPrompt').focus();
+    };
     box.append(b);
   }
-  fillSessions();
   $('#tagTargets').textContent = tagTargets.length
     ? `On ${tagTargets.length === 1 ? describe(S.elements.get(tagTargets[0])) : `${tagTargets.length} selected elements`}`
     : opts.anchor
       ? 'Comment on canvas'
       : 'Comment on board';
-  $('#tagPrompt').value = '';
+  const ta = $('#tagPrompt');
+  ta.value = '';
+  autoGrow(ta);
+  fillSessions();
   tagComposer.hidden = false;
   renderComposerPin();
   positionTagComposer();
-  $('#tagPrompt').focus();
+  ta.focus();
 }
-function submitTagComposer(asComment) {
+function submitTagComposer(forceComment = false) {
   const prompt = $('#tagPrompt').value.trim();
-  if (!prompt) { toast('Write a comment or ask an agent.'); $('#tagPrompt').focus(); return; }
+  if (!prompt) { $('#tagPrompt').focus(); return; }
   const targets = [...tagTargets];
-  const anchor = targets.length ? undefined : (tagAnchor || viewCenter());
+  const anchor = tagAnchor || (!targets.length ? viewCenter() : undefined);
   const existing = $('#tagSession').value;
-  const agent = tagAgent;
+  let agent = forceComment ? null : tagAgent;
+  // Also recognize an inline @agent mention typed inside the comment bubble.
+  if (!forceComment && !agent) {
+    const found = [...mentions(prompt)].find((a) => S.launchers.includes(a));
+    if (found) agent = found;
+  }
   closeTagComposer();
-  if (asComment) {
-    createTask(null, prompt, targets, false, false, undefined, { mode: 'comment', anchor });
+  if (!agent) {
+    createTask(null, prompt, targets, false, false, undefined, { mode: 'comment', anchor, openPopover: false });
     return;
   }
   if (existing) {
@@ -2234,15 +2337,24 @@ function submitTagComposer(asComment) {
     createTask(agent, prompt, targets, true, true, undefined, { anchor });
   }
 }
-$('#tagSession').addEventListener('change', updateTagNamingHint);
+$('#tagToken').addEventListener('click', (e) => {
+  if (e.target.closest('button')) { tagAgent = null; fillSessions(); $('#tagPrompt').focus(); }
+});
+$('#tagSession').addEventListener('change', syncTagComposerUi);
 $('#tagClose').addEventListener('click', closeTagComposer);
 $('#tagComment').addEventListener('click', () => submitTagComposer(true));
-$('#tagForm').addEventListener('submit', (e) => { e.preventDefault(); submitTagComposer(false); });
-$('#tagBtn').onclick = () => openTag([...S.selection]);
+$('#tagForm').addEventListener('submit', (e) => { e.preventDefault(); submitTagComposer(!tagAgent); });
+$('#tagPrompt').addEventListener('input', () => { autoGrow($('#tagPrompt')); syncTagComposerUi(); positionTagComposer(); });
 $('#tagPrompt').addEventListener('keydown', (e) => {
   e.stopPropagation();
   if (e.key === 'Escape') { e.preventDefault(); closeTagComposer(); return; }
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitTagComposer(false); }
+  if (e.key === 'Backspace' && !$('#tagPrompt').value && tagAgent) {
+    e.preventDefault(); tagAgent = null; fillSessions(); return;
+  }
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    submitTagComposer(e.altKey || !tagAgent);
+  }
 });
 tagComposer.addEventListener('keydown', (e) => {
   e.stopPropagation();
@@ -2255,7 +2367,8 @@ addEventListener('pointerdown', (e) => {
 }, true);
 
 // ---- Agent permissions settings modal (from dashboard rail & agents popover) ----
-let settingsSavedTimer;
+const SHIELD_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"/></svg>';
+const rowSavedTimers = new Map();
 function renderSettingsDialog() {
   const list = $('#settingsList');
   if (!list) return;
@@ -2271,9 +2384,12 @@ function renderSettingsDialog() {
           <div class="settings-agent-desc">${desc}</div>
         </div>
       </div>
-      <div class="perm-seg" role="group" aria-label="${esc(name)} permissions">
-        <button type="button" data-access="full" class="${access === 'full' ? 'on' : ''}" aria-pressed="${access === 'full'}">Full access</button>
-        <button type="button" data-access="canvas" class="${access === 'canvas' ? 'on' : ''}" aria-pressed="${access === 'canvas'}">Canvas only</button>
+      <div class="settings-right">
+        <span class="row-saved" data-row-saved="${esc(name)}">Saved</span>
+        <div class="perm-seg" role="group" aria-label="${esc(name)} permissions">
+          <button type="button" data-access="full" class="${access === 'full' ? 'on' : ''}" aria-pressed="${access === 'full'}">${SHIELD_SVG}<span>Full access</span></button>
+          <button type="button" data-access="canvas" class="${access === 'canvas' ? 'on' : ''}" aria-pressed="${access === 'canvas'}">Canvas only</button>
+        </div>
       </div>
     </div>`;
   }).join('');
@@ -2306,10 +2422,12 @@ $('#settingsList').addEventListener('click', async (e) => {
   if (r.error) return toast(r.error);
   if (r.agentAccess) S.agentAccess = r.agentAccess;
   renderSettingsDialog();
-  const badge = $('#settingsSaved');
-  badge.hidden = false;
-  clearTimeout(settingsSavedTimer);
-  settingsSavedTimer = setTimeout(() => { badge.hidden = true; }, 1600);
+  const badge = $(`[data-row-saved="${CSS.escape(agent)}"]`);
+  if (badge) {
+    badge.classList.add('show');
+    clearTimeout(rowSavedTimers.get(agent));
+    rowSavedTimers.set(agent, setTimeout(() => badge.classList.remove('show'), 1600));
+  }
 });
 
 // Unread = agent messages you haven't seen in the thread view.
@@ -2324,7 +2442,7 @@ function onTask(task, created) {
   const prevLast = prev?.messages?.[prev.messages.length - 1];
   const openHere = S.thread === task.id && sectionOpen('sessions');
   if (last && last.id !== prevLast?.id && last.from !== 'you' && !openHere) {
-    toast(`${last.from === 'system' ? sessionName(task) : `${sessionName(task)}`}: ${last.text.replace(/\s+/g, ' ').slice(0, 100)}`, () => openThread(task.id));
+    toast(`${sessionName(task)}: ${shortToastText(last.text)}`, () => openThread(task.id));
   } else if (prev && prev.status !== task.status && task.status === 'waiting' && !openHere) toast(`${sessionName(task)} needs you`, () => openThread(task.id));
   if (created && task.by !== 'you') toast(`${task.by} started ${sessionName(task)}`, () => openThread(task.id));
   renderTasks();
@@ -2336,41 +2454,39 @@ function onTask(task, created) {
   for (const id of task.targets) { const el = S.elements.get(id), n = nodes.get(id); if (el && n) renderTaskPill(n, el); }
 }
 
-// Latest session or comment on an element, shown as a pill on its top-left corner.
+// Active/recent agent session status pill on an element (comments render as Figma-style pins instead).
 function renderTaskPill(n, el) {
-  const on = [...S.tasks.values()].filter((t) => !t.resolved && t.targets.includes(el.id));
+  const on = [...S.tasks.values()].filter((t) => !t.resolved && t.status !== 'comment' && t.targets.includes(el.id));
   const active = on.filter((t) => ACTIVE.includes(t.status));
-  const comments = on.filter((t) => t.status === 'comment');
-  const task = active.sort((a, b) => b.updatedAt - a.updatedAt)[0]
-    || comments.sort((a, b) => b.updatedAt - a.updatedAt)[0]
-    || on.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const task = active.sort((a, b) => b.updatedAt - a.updatedAt)[0] || on.sort((a, b) => b.updatedAt - a.updatedAt)[0];
   let pill = n.querySelector('.taskpill');
-  const recent = task && (task.status === 'comment' || ACTIVE.includes(task.status) || Date.now() - (task.endedAt || task.updatedAt) < 10 * 60000);
+  const recent = task && (ACTIVE.includes(task.status) || Date.now() - (task.endedAt || task.updatedAt) < 10 * 60000);
   if (!recent) { pill?.remove(); return; }
   if (!pill) { pill = document.createElement('span'); n.append(pill); }
   pill.className = `taskpill s-${task.status}`;
-  if (task.status === 'comment') {
-    pill.onclick = (e) => { e.stopPropagation(); openCommentPopover(task.id); };
-    pill.title = `Comment: ${task.title}\nClick to view or route to an agent`;
-    const lead = task.agent ? avatar(task.agent) : commentAvatar();
-    const who = task.agent ? `For @${task.agent}` : 'Comment';
-    pill.innerHTML = `${lead}<span>${esc(who)}</span><span class="pill-title">· ${esc(clip(task.title, 26))}</span><span class="pill-route">Route →</span>`;
-  } else {
-    pill.onclick = (e) => { e.stopPropagation(); openThread(task.id); };
-    pill.title = `${sessionName(task)}: ${task.title}${task.titleModel ? ` (named by ${task.titleModel})` : ''}\nClick to open the conversation`;
-    const more = active.length > 1 ? ` +${active.length - 1}` : '';
-    const named = task.titleState === 'named' ? ` <span class="pill-title">· ${esc(clip(task.title, 28))}</span>` : '';
-    pill.innerHTML = `${avatar(task.agent)}${esc(sessionName(task))} · ${STATUS[task.status]}${named}${more}${unread(task) ? '<b class="dot"></b>' : ''}`;
-  }
+  pill.onclick = (e) => { e.stopPropagation(); openThread(task.id); };
+  pill.title = `${sessionName(task)}: ${task.title}${task.titleModel ? ` (named by ${task.titleModel})` : ''}\nClick to open the conversation`;
+  const more = active.length > 1 ? ` +${active.length - 1}` : '';
+  pill.innerHTML = `${avatar(task.agent)}${esc(sessionName(task))} · ${STATUS[task.status]}${more}${unread(task) ? '<b class="dot"></b>' : ''}`;
 }
 
-// Floating Figma-style comment pins on the canvas (for comments pinned to a canvas coordinate).
+// Figma-style comment pins on the canvas (both free-canvas comments and element comments).
 function renderCommentPins() {
   if (!commentsLayer) return;
-  const pinned = [...S.tasks.values()].filter((t) => !t.resolved && t.anchor && !(t.targets || []).some((id) => S.elements.has(id)));
+  const pinned = [...S.tasks.values()].filter((t) => {
+    if (t.resolved) return false;
+    const hasTargets = (t.targets || []).some((id) => S.elements.has(id));
+    if (t.status === 'comment') return hasTargets || !!t.anchor;
+    return !!t.anchor && !hasTargets;
+  });
   const keep = new Set(pinned.map((t) => t.id));
-  for (const child of [...commentsLayer.children]) if (!keep.has(child.dataset.task)) child.remove();
+  for (const child of [...commentsLayer.children]) {
+    if (child.classList.contains('composer-pin')) continue;
+    if (!keep.has(child.dataset.task)) child.remove();
+  }
   for (const t of pinned) {
+    const pt = taskWorldPoint(t);
+    if (!pt) continue;
     let pin = commentsLayer.querySelector(`.comment-pin[data-task="${CSS.escape(t.id)}"]`);
     if (!pin) {
       pin = document.createElement('button');
@@ -2379,27 +2495,41 @@ function renderCommentPins() {
       pin.onclick = (e) => { e.stopPropagation(); openCommentPopover(t.id); };
       commentsLayer.append(pin);
     }
-    pin.className = `comment-pin s-${t.status}${S.commentPop?.id === t.id ? ' open' : ''}`;
-    pin.style.left = `${t.anchor.x}px`;
-    pin.style.top = `${t.anchor.y}px`;
     const isComment = t.status === 'comment';
+    pin.className = `comment-pin s-${t.status}${S.commentPop?.id === t.id ? ' open' : ''}${t.resolved ? ' resolved' : ''}`;
+    pin.style.left = `${pt.x}px`;
+    pin.style.top = `${pt.y}px`;
+    const firstMsg = t.messages[0];
+    const authorLabel = t.agent && !isComment ? t.agent : 'You';
     const meta = isComment
       ? (t.agent ? `For @${t.agent}` : 'Comment')
       : `${sessionName(t)} · ${STATUS[t.status] || t.status}`;
-    pin.title = `${meta}: ${t.title}${t.titleModel ? ` (named by ${t.titleModel})` : ''}`;
-    pin.innerHTML = `${t.agent ? avatar(t.agent) : commentAvatar()}<span class="pin-body"><span class="pin-title">${esc(clip(t.title, 28))}</span><span class="pin-meta">${esc(meta)}${modelBadgeHtml(t)}</span></span>${isComment ? '<span class="pin-route">Route →</span>' : ''}`;
+    const label = `${meta}: ${t.title}${t.titleModel ? ` (${t.titleModel})` : ''}`;
+    pin.title = label;
+    pin.setAttribute('aria-label', label);
+    let badge = '';
+    if (t.status === 'running' || t.status === 'queued') badge = '<span class="pin-badge b-running"></span>';
+    else if (t.status === 'waiting') badge = '<span class="pin-badge b-waiting"></span>';
+    else if (t.status === 'done') badge = '<span class="pin-badge b-done">✓</span>';
+    else if (t.status === 'failed') badge = '<span class="pin-badge b-failed">!</span>';
+    else if (t.messages.length > 1) badge = `<span class="pin-badge">${t.messages.length}</span>`;
+    const pinAv = t.agent ? avatar(t.agent) : avatar('you');
+    const statusLine = !isComment
+      ? `<div class="pin-preview-status">${avatar(t.agent)}<span>${esc(sessionName(t))} · ${esc(STATUS[t.status] || t.status)}</span>${modelBadgeHtml(t)}</div>`
+      : t.agent ? `<div class="pin-preview-status">${avatar(t.agent)}<span>Tagged @${esc(t.agent)} · click to route</span></div>` : '';
+    pin.innerHTML = `${pinAv}${badge}<span class="pin-preview">
+      <span class="pin-preview-head"><b>${esc(authorLabel)}</b><time>${esc(relTime(firstMsg?.ts || t.createdAt))}</time></span>
+      <span class="pin-preview-body">${esc(firstMsg?.text || t.title)}</span>
+      ${statusLine}
+    </span>`;
   }
 }
 
-// ---- Inline comment & agent-routing popover on the canvas ----
+// ---- Figma-style comment thread popover (#commentPopover) ----
 const commentPopover = $('#commentPopover');
 function commentScreenPoint(t) {
-  const els = (t.targets || []).map((id) => S.elements.get(id)).filter(Boolean);
-  if (els.length) {
-    const b = boundsOf(els);
-    if (b) return { x: S.cam.x + (b.x + b.w) * S.cam.z, y: S.cam.y + b.y * S.cam.z };
-  }
-  if (t.anchor) return { x: S.cam.x + t.anchor.x * S.cam.z, y: S.cam.y + t.anchor.y * S.cam.z };
+  const pt = taskWorldPoint(t);
+  if (pt) return { x: S.cam.x + pt.x * S.cam.z, y: S.cam.y + pt.y * S.cam.z };
   return { x: innerWidth / 2, y: innerHeight / 2 };
 }
 function closeCommentPopover() {
@@ -2412,100 +2542,184 @@ function openCommentPopover(id) {
   const t = S.tasks.get(id);
   if (!t) return;
   closeTagComposer();
-  S.commentPop = { id, agent: t.agent || S.launchers[0] };
+  S.commentPop = { id, agent: t.status === 'comment' ? (t.agent || null) : null, more: false };
   renderCommentPopover();
   renderCommentPins();
+  commentPopover.querySelector('.cpop-reply-input')?.focus();
 }
 function positionCommentPopover() {
   if (!S.commentPop || commentPopover.hidden) return;
   const t = S.tasks.get(S.commentPop.id);
   if (!t) return closeCommentPopover();
   const p = commentScreenPoint(t);
-  const w = commentPopover.offsetWidth || 356, h = commentPopover.offsetHeight || 260;
-  let left = p.x + 14;
-  if (left + w > innerWidth - 12) left = Math.max(12, p.x - w - 14);
+  const w = commentPopover.offsetWidth || 320, h = commentPopover.offsetHeight || 220;
+  let left = p.x + 38;
+  if (left + w > innerWidth - 12) left = Math.max(12, p.x - w - 12);
   left = Math.max(sidebarInset() + 10, Math.min(left, innerWidth - w - 12));
-  let top = p.y - 24;
+  let top = p.y - 30;
   if (top + h > innerHeight - 12) top = Math.max(12, innerHeight - h - 12);
   top = Math.max(12, top);
   commentPopover.style.left = `${Math.round(left)}px`;
   commentPopover.style.top = `${Math.round(top)}px`;
 }
-function renderRouteControlsHtml(selectedAgent, isReroute = false) {
-  const sm = S.titleModels[selectedAgent];
-  const agentsHtml = S.launchers.map((name) =>
-    `<button type="button" class="cpop-agent${name === selectedAgent ? ' on' : ''}" data-pick-agent="${esc(name)}">${avatar(name)}<span>${esc(name)}</span></button>`).join('');
-  return `<div class="cpop-route-head"><span>${isReroute ? 'Route to another agent' : 'Route to agent'}</span>${sm ? `<span class="cpop-route-hint">names via <span class="model-pill">✦ ${esc(sm)}</span></span>` : ''}</div>
-    <div class="cpop-agents">${agentsHtml}</div>
-    <div class="cpop-route-foot">
-      <button type="button" class="cpop-route-btn" data-route-go>Route to @${esc(selectedAgent)}</button>
+function renderRouteControlsHtml(selectedAgent) {
+  const agentsHtml = S.launchers.map((name) => {
+    const sm = S.titleModels[name];
+    const tip = sm ? `@${name} · auto-named by ${sm}` : `@${name}`;
+    return `<button type="button" class="cpop-agent${name === selectedAgent ? ' on' : ''}" data-pick-agent="${esc(name)}" title="${esc(tip)}" aria-label="${esc(name)}">${avatar(name)}<span class="sr-only">${esc(name)}</span></button>`;
+  }).join('');
+  return `<div class="cb-bar">
+      <div class="cb-agents">${agentsHtml}</div>
+      <button type="button" class="cb-submit cb-submit-agent" data-route-go title="Send to ${esc(selectedAgent)}" aria-label="Route to ${esc(selectedAgent)}"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
     </div>`;
+}
+function syncPopoverReplyUi() {
+  const ta = commentPopover.querySelector('.cpop-reply-input');
+  const sendBtn = commentPopover.querySelector('[data-route-go], [data-reply-go]');
+  if (!ta || !sendBtn || !S.commentPop) return;
+  const hasText = !!ta.value.trim();
+  const picked = S.commentPop.agent;
+  sendBtn.disabled = !hasText && !picked;
 }
 function renderCommentPopover() {
   if (!S.commentPop) { commentPopover.hidden = true; return; }
   const t = S.tasks.get(S.commentPop.id);
   if (!t) return closeCommentPopover();
-  const selAgent = S.commentPop.agent || t.agent || S.launchers[0];
-  S.commentPop.agent = selAgent;
+  const prevText = commentPopover.querySelector('.cpop-reply-input')?.value || '';
+  const pickedAgent = S.commentPop.agent || null;
   const canRoute = !ACTIVE.includes(t.status);
-  const msgsHtml = t.messages.map((m) => {
-    const who = m.from === 'you' ? 'you' : m.from === 'system' ? 'system' : 'ai';
-    const label = m.from === 'you' ? 'You' : m.from;
-    return `<li class="cpop-msg ${who}"><div class="cpop-msg-meta">${who === 'ai' ? avatar(m.from) : ''}<span>${esc(label)}</span></div><div class="cpop-msg-text">${md(m.text)}</div></li>`;
+  const targetEls = (t.targets || []).map((id) => S.elements.get(id)).filter(Boolean);
+  const crumb = targetEls.length
+    ? (targetEls.length === 1 ? clip(firstOf(targetEls[0]), 28) : `${targetEls.length} elements`)
+    : '';
+  const msgsHtml = t.messages.filter((m) => m.from !== 'system').map((m) => {
+    const isYou = m.from === 'you';
+    const label = isYou ? 'You' : m.from;
+    return `<li class="cpop-msg">
+      <div class="cpop-msg-head">${avatar(isYou ? 'you' : m.from)}<b>${esc(label)}</b><time>${esc(relTime(m.ts))}</time></div>
+      <div class="cpop-msg-text">${md(m.text)}</div>
+    </li>`;
   }).join('');
+  let eventHtml = '';
+  if (t.status !== 'comment' && t.agent) {
+    const verb = t.status === 'done' ? 'finished' : (STATUS[t.status] || t.status);
+    const named = t.titleState === 'named' && t.titleModel ? ` · named by ${esc(t.titleModel)}` : t.titleState === 'naming' ? ' · naming…' : '';
+    eventHtml = `<div class="cpop-event s-${t.status}">
+      <span class="ev-dot"></span>
+      <span>${esc(sessionName(t))} ${esc(verb)}${named}</span>
+      <button type="button" class="ev-link" data-cpop="thread">Open session →</button>
+    </div>`;
+  }
+  const agentsHtml = canRoute ? S.launchers.map((name) => {
+    const sm = S.titleModels[name];
+    const tip = sm ? `Send to @${name} · named by ${sm}` : `Send to @${name}`;
+    return `<button type="button" class="cpop-agent${name === pickedAgent ? ' on' : ''}" data-pick-agent="${esc(name)}" title="${esc(tip)}" aria-label="${esc(name)}">${avatar(name)}<span class="sr-only">${esc(name)}</span></button>`;
+  }).join('') : '';
+  const tokenHtml = pickedAgent
+    ? `<span class="cb-token">${avatar(pickedAgent)}<span>@${esc(pickedAgent)}</span><button type="button" data-clear-pick aria-label="Remove agent">×</button></span>`
+    : '';
+  const submitBtn = pickedAgent
+    ? `<button type="submit" class="cb-submit cb-submit-agent" data-route-go title="Send this comment to ${esc(pickedAgent)} (↵)" aria-label="Send to ${esc(pickedAgent)}"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>`
+    : `<button type="submit" class="cb-submit cb-submit-comment" data-reply-go ${prevText.trim() ? '' : 'disabled'} title="Reply (↵)" aria-label="Reply"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>`;
+
   commentPopover.innerHTML = `
     <div class="cpop-head">
-      ${t.agent ? avatar(t.agent) : commentAvatar()}
-      <div class="cpop-hinfo">
-        <div class="cpop-title">${esc(t.title)}${modelBadgeHtml(t)}</div>
-        <div class="cpop-sub"><span>${esc(sessionName(t))}</span><span>·</span><span class="status s-${t.status}">${STATUS[t.status] || t.status}</span></div>
-      </div>
+      <span class="cpop-crumb">${esc(crumb)}</span>
       <div class="cpop-acts">
-        <button type="button" data-cpop="thread" title="Open in Sessions sidebar">Thread</button>
-        <button type="button" data-cpop="delete" class="danger" title="Delete comment">Delete</button>
-        <button type="button" data-cpop="close" title="Close">✕</button>
+        <button type="button" class="cpop-icon${t.resolved ? ' resolved' : ''}" data-cpop="resolve" title="${t.resolved ? 'Reopen comment' : 'Resolve comment'}" aria-label="${t.resolved ? 'Reopen comment' : 'Resolve comment'}"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></button>
+        <button type="button" class="cpop-icon" data-cpop="more" title="More actions" aria-label="More actions"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button>
+        <button type="button" class="cpop-icon" data-cpop="close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        ${S.commentPop.more ? `<div class="cpop-more" role="menu">
+          <button type="button" data-cpop="thread">Open in Sessions</button>
+          <button type="button" data-cpop="delete" class="danger">Delete comment</button>
+        </div>` : ''}
       </div>
     </div>
     <ol class="cpop-msgs">${msgsHtml}</ol>
-    ${canRoute ? `<div class="cpop-route">${renderRouteControlsHtml(selAgent, t.status !== 'comment')}</div>` : ''}
-    <form class="cpop-reply">
-      <input type="text" placeholder="${t.status === 'comment' ? 'Add a note to this comment…' : `Reply to ${sessionName(t)}…`}" autocomplete="off" />
-      <button type="submit">Send</button>
+    ${eventHtml}
+    <form class="cpop-composer">
+      <div class="cb-input-row">
+        ${tokenHtml}
+        <textarea class="cpop-reply-input" rows="1" placeholder="${pickedAgent ? `Optional note for @${esc(pickedAgent)}…` : 'Reply… or pick an agent'}">${esc(prevText)}</textarea>
+      </div>
+      <div class="cb-bar">
+        <div class="cb-agents">${agentsHtml}</div>
+        <div class="cb-actions">${submitBtn}</div>
+      </div>
     </form>`;
   commentPopover.hidden = false;
   const list = commentPopover.querySelector('.cpop-msgs');
   if (list) list.scrollTop = list.scrollHeight;
+  const ta = commentPopover.querySelector('.cpop-reply-input');
+  autoGrow(ta);
+  syncPopoverReplyUi();
   positionCommentPopover();
+}
+function submitCommentPopover() {
+  const t = S.commentPop && S.tasks.get(S.commentPop.id);
+  if (!t) return;
+  const ta = commentPopover.querySelector('.cpop-reply-input');
+  const text = ta?.value.trim() || '';
+  let agent = S.commentPop.agent;
+  if (!agent && text && !ACTIVE.includes(t.status)) {
+    const found = [...mentions(text)].find((a) => S.launchers.includes(a));
+    if (found) agent = found;
+  }
+  if (agent && !ACTIVE.includes(t.status)) {
+    S.commentPop.agent = null;
+    if (ta) ta.value = '';
+    routeTask(t.id, agent, undefined, text || undefined);
+    return;
+  }
+  if (!text) return;
+  if (ta) { ta.value = ''; autoGrow(ta); }
+  sendMessage(t.id, text);
 }
 commentPopover.addEventListener('click', (e) => {
   const t = S.commentPop && S.tasks.get(S.commentPop.id);
   if (!t) return;
   const pick = e.target.closest('[data-pick-agent]');
-  if (pick) { S.commentPop.agent = pick.dataset.pickAgent; renderCommentPopover(); return; }
-  if (e.target.closest('[data-route-go]')) {
-    routeTask(t.id, S.commentPop.agent);
+  if (pick) {
+    const name = pick.dataset.pickAgent;
+    S.commentPop.agent = S.commentPop.agent === name ? null : name;
+    S.commentPop.more = false;
+    renderCommentPopover();
+    commentPopover.querySelector('.cpop-reply-input')?.focus();
+    return;
+  }
+  if (e.target.closest('[data-clear-pick]')) {
+    S.commentPop.agent = null;
+    renderCommentPopover();
+    commentPopover.querySelector('.cpop-reply-input')?.focus();
     return;
   }
   const act = e.target.closest('[data-cpop]')?.dataset.cpop;
   if (act === 'close') closeCommentPopover();
+  else if (act === 'resolve') resolveTask(t.id, !t.resolved);
+  else if (act === 'more') { S.commentPop.more = !S.commentPop.more; renderCommentPopover(); }
   else if (act === 'thread') { const id = t.id; closeCommentPopover(); openThread(id); }
   else if (act === 'delete') { fetch(`/api/tasks/${t.id}?board=${BOARD}`, { method: 'DELETE' }); closeCommentPopover(); }
 });
+commentPopover.addEventListener('input', (e) => {
+  if (e.target.matches('.cpop-reply-input')) { autoGrow(e.target); syncPopoverReplyUi(); positionCommentPopover(); }
+});
 commentPopover.addEventListener('submit', (e) => {
   e.preventDefault();
-  const input = commentPopover.querySelector('.cpop-reply input');
-  const text = input?.value.trim();
-  if (!text || !S.commentPop) return;
-  input.value = '';
-  sendMessage(S.commentPop.id, text);
+  submitCommentPopover();
 });
 commentPopover.addEventListener('keydown', (e) => {
   e.stopPropagation();
-  if (e.key === 'Escape') closeCommentPopover();
+  if (e.key === 'Escape') { closeCommentPopover(); return; }
+  if (e.target.matches('.cpop-reply-input')) {
+    if (e.key === 'Backspace' && !e.target.value && S.commentPop?.agent) {
+      e.preventDefault(); S.commentPop.agent = null; renderCommentPopover(); commentPopover.querySelector('.cpop-reply-input')?.focus(); return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitCommentPopover(); }
+  }
 });
 addEventListener('pointerdown', (e) => {
   if (!S.commentPop) return;
-  if (e.target.closest('#commentPopover, .comment-pin, .taskpill.s-comment')) return;
+  if (e.target.closest('#commentPopover, .comment-pin')) return;
   closeCommentPopover();
 }, true);
 
@@ -2569,7 +2783,7 @@ function renderThread(scroll) {
   const routeBox = $('#threadRoute');
   if (t.status === 'comment') {
     threadRouteAgent = threadRouteAgent || t.agent || S.launchers[0];
-    routeBox.innerHTML = renderRouteControlsHtml(threadRouteAgent, false);
+    routeBox.innerHTML = `<div class="thread-route-head"><span>Route to @${esc(threadRouteAgent)}</span>${S.titleModels[threadRouteAgent] ? `<span class="model-pill">✦ ${esc(S.titleModels[threadRouteAgent])}</span>` : ''}</div>${renderRouteControlsHtml(threadRouteAgent)}`;
     routeBox.hidden = false;
   } else {
     routeBox.hidden = true;
