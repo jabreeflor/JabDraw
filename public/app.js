@@ -180,12 +180,22 @@ function zoomAt(sx, sy, factor) {
   S.cam.z = z; S.cam.x = sx - w.x * z; S.cam.y = sy - w.y * z;
   applyCam();
 }
+function topHudBottom() {
+  const hud = document.getElementById('topHud');
+  if (!hud) return 0;
+  const r = hud.getBoundingClientRect();
+  return r.height > 0 ? Math.ceil(r.bottom) : 0;
+}
 function fitTo(rect, maxZoom = 1, animate = true) {
   const inset = sidebarInset();
-  if (!rect) { S.cam = { x: inset + (innerWidth - inset) / 2, y: innerHeight / 2, z: 1 }; return applyCam(); }
-  const vw = (innerWidth || 1280) - inset, vh = (innerHeight || 800) - 80, pad = Math.min(120, vw / 8);
+  const th = $('#thread'), tr = th && !th.hidden && th.offsetWidth ? th.getBoundingClientRect() : null;
+  const rightEdge = tr && tr.left > innerWidth / 2 ? tr.left : (innerWidth || 1280);
+  const topEdge = Math.max(40, topHudBottom() + 16);
+  const bottomEdge = (innerHeight || 800) - 40;
+  if (!rect) { S.cam = { x: inset + (rightEdge - inset) / 2, y: topEdge + (bottomEdge - topEdge) / 2, z: 1 }; return applyCam(); }
+  const vw = Math.max(200, rightEdge - inset), vh = Math.max(200, bottomEdge - topEdge), pad = Math.min(120, vw / 8);
   const z = Math.max(0.05, Math.min(maxZoom, (vw - pad * 2) / Math.max(rect.w, 1), (vh - pad * 2) / Math.max(rect.h, 1)));
-  const target = { z, x: inset + vw / 2 - (rect.x + rect.w / 2) * z, y: 40 + vh / 2 - (rect.y + rect.h / 2) * z };
+  const target = { z, x: inset + vw / 2 - (rect.x + rect.w / 2) * z, y: topEdge + vh / 2 - (rect.y + rect.h / 2) * z };
   animateCam(target, animate);
 }
 function animateCam(target, animate = true) {
@@ -395,7 +405,13 @@ function renderSandboxBar() {
   // The sandbox you're in grew (an agent added work or spawned a helper): keep all of it in view.
   if (S.sbFitted && (f.w > S.sbFitted.w || f.h > S.sbFitted.h)) { S.sbFitted = { w: f.w, h: f.h }; requestAnimationFrame(() => sbFit(rectOf(f))); }
   document.body.classList.add('in-sandbox');
-  if (!bar) { bar = document.createElement('div'); bar.id = 'sbbar'; document.body.appendChild(bar); }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'sbbar';
+    const hud = document.getElementById('topHud');
+    if (hud) hud.prepend(bar);
+    else document.body.appendChild(bar);
+  }
   const { parentOf } = sbIndex();
   const chain = []; for (let p = parentOf.get(f.id); p; p = parentOf.get(p.id)) if (isSandbox(p)) chain.unshift(p);
   const fam = sbSessions(f.session);
@@ -419,7 +435,7 @@ function enterSandbox(id, { thread = true } = {}) {
 // Fit a sandbox into the canvas area that's left once the sidebar, the bar and the chat take their room.
 function sbFit(r) {
   S.sbFitted = { w: r.w, h: r.h };
-  const left = sidebarInset() + 30, top = 110;
+  const left = sidebarInset() + 30, top = Math.max(110, topHudBottom() + 16);
   const th = $('#thread'), tr = th && !th.hidden && th.offsetWidth ? th.getBoundingClientRect() : null;
   const right = (tr && tr.left > innerWidth / 2 ? tr.left : innerWidth) - 30, bottom = innerHeight - 90;
   const vw = Math.max(200, right - left), vh = Math.max(200, bottom - top);

@@ -133,4 +133,84 @@ test.describe('reading aids: arrows, step badges, and guided tour', () => {
     await expect(page.locator('[data-id="x3"] > .step-badge')).toHaveText('3');
     await expect.poll(async () => (await elements(request, board, 'note')).find((e) => e.id === 'x3')?.step).toBe(3);
   });
+
+  test('guided tour bar and sandbox breadcrumb bar stack without overlapping each other, topbar, sidebar, or chat', async ({ page, request }, info) => {
+    const board = newBoard(info);
+    const taskRes = await request.post(`/api/tasks?board=${board}`, {
+      data: { agent: 'claude', prompt: 'Voice issues triage', dispatch: false },
+    });
+    expect(taskRes.ok()).toBeTruthy();
+    const taskId = (await taskRes.json()).id;
+
+    const sbRes = await request.post('/api/tools/canvas_sandbox', {
+      data: { board, title: 'voice — 4 open issues, one agent each', w: 960, h: 480 },
+      headers: { 'x-canvas-agent': 'claude', 'x-jdraw-task': taskId },
+    });
+    expect(sbRes.ok()).toBeTruthy();
+    const sb = await sbRes.json();
+
+    const addRes = await request.post('/api/tools/canvas_add', {
+      data: {
+        board,
+        elements: [
+          { id: 's1', type: 'note', text: 'Start: open issues overview', step: 'Start' },
+          { id: 's2', type: 'note', text: 'Issue #1 fix plan', step: 2 },
+          { id: 's3', type: 'note', text: 'Verification & rollout', step: 3 },
+        ],
+      },
+      headers: { 'x-canvas-agent': 'claude', 'x-jdraw-task': taskId },
+    });
+    expect(addRes.ok()).toBeTruthy();
+
+    await open(page, board);
+
+    // Step into the sandbox (opens #sbbar and its chat thread #thread).
+    await page.locator(`.sbcover[data-sb-id="${sb.sandbox}"] .sbcard`).click();
+    await expect(page.locator('#sbbar')).toBeVisible();
+    await expect(page.locator('#thread')).toBeVisible();
+
+    // Start the guided tour while inside the sandbox.
+    await page.locator('#tourBtn').click();
+    await expect(page.locator('#tourBar')).toBeVisible();
+
+    const assertNoOverlap = async () => {
+      const sbBox = await page.locator('#sbbar').boundingBox();
+      const tourBox = await page.locator('#tourBar').boundingBox();
+      const brandBox = await page.locator('#topbar .brand').boundingBox();
+      const threadBox = await page.locator('#thread').boundingBox();
+      expect(sbBox).toBeTruthy();
+      expect(tourBox).toBeTruthy();
+      expect(brandBox).toBeTruthy();
+      expect(threadBox).toBeTruthy();
+
+      // Sandbox bar clears topbar and sits cleanly above the tour card.
+      expect(sbBox.y).toBeGreaterThanOrEqual(brandBox.y + brandBox.height - 1);
+      expect(tourBox.y).toBeGreaterThanOrEqual(sbBox.y + sbBox.height + 4);
+
+      // Neither HUD bubble overlaps the open chat window.
+      expect(sbBox.x + sbBox.width).toBeLessThanOrEqual(threadBox.x + 1);
+      expect(tourBox.x + tourBox.width).toBeLessThanOrEqual(threadBox.x + 1);
+    };
+
+    await assertNoOverlap();
+
+    // Opening the sidebar should keep both HUD bubbles inside the remaining safe area without overlapping.
+    await page.locator('#rail [data-section="layers"]').click();
+    await expect(page.locator('body')).toHaveClass(/sb-open/);
+    await page.waitForTimeout(300);
+    await assertNoOverlap();
+    const sidebarBox = await page.locator('#sidebar').boundingBox();
+    const sbBoxWithSidebar = await page.locator('#sbbar').boundingBox();
+    const tourBoxWithSidebar = await page.locator('#tourBar').boundingBox();
+    expect(sbBoxWithSidebar.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width - 1);
+    expect(tourBoxWithSidebar.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width - 1);
+
+    // Navigating steps keeps both visible and un-overlapped; Esc closes tour first, then steps out.
+    await page.locator('#tourNext').click();
+    await expect(page.locator('#tourCount')).toHaveText('2 / 3');
+    await assertNoOverlap();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tourBar')).toBeHidden();
+    await expect(page.locator('#sbbar')).toBeVisible();
+  });
 });

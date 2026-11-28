@@ -295,26 +295,28 @@
   </div>
   <div id="minimap" class="minimap" hidden><canvas aria-label="Minimap: click or drag to move around the board"></canvas></div>
 
-  <section id="tourBar" class="tour-bar" role="region" aria-label="Guided tour" hidden>
-    <div class="tour-head">
-      <span id="tourAv" class="tour-av" hidden></span>
-      <span id="tourTitle" class="tour-title"></span>
-      <span id="tourCount" class="tour-count"></span>
-      <button id="tourClose" type="button" class="tour-x" title="Close tour (Esc)" aria-label="Close tour">✕</button>
-    </div>
-    <div class="tour-body">
-      <div id="tourStepTitle" class="tour-step-title"></div>
-      <p id="tourCaption" class="tour-caption" hidden></p>
-      <div id="tourEdgeHint" class="tour-edge-hint" hidden></div>
-    </div>
-    <div class="tour-foot">
-      <div id="tourDots" class="tour-dots" role="tablist" aria-label="Tour steps"></div>
-      <div class="tour-nav">
-        <button id="tourPrev" type="button" class="tour-nav-btn" title="Previous step (←)">← Prev</button>
-        <button id="tourNext" type="button" class="tour-nav-btn primary" title="Next step (→)">Next →</button>
+  <div id="topHud" class="top-hud">
+    <section id="tourBar" class="tour-bar" role="region" aria-label="Guided tour" hidden>
+      <div class="tour-head">
+        <span id="tourAv" class="tour-av" hidden></span>
+        <span id="tourTitle" class="tour-title"></span>
+        <span id="tourCount" class="tour-count"></span>
+        <button id="tourClose" type="button" class="tour-x" title="Close tour (Esc)" aria-label="Close tour">✕</button>
       </div>
-    </div>
-  </section>
+      <div class="tour-body">
+        <div id="tourStepTitle" class="tour-step-title"></div>
+        <p id="tourCaption" class="tour-caption" hidden></p>
+        <div id="tourEdgeHint" class="tour-edge-hint" hidden></div>
+      </div>
+      <div class="tour-foot">
+        <div id="tourDots" class="tour-dots" role="tablist" aria-label="Tour steps"></div>
+        <div class="tour-nav">
+          <button id="tourPrev" type="button" class="tour-nav-btn" title="Previous step (←)">← Prev</button>
+          <button id="tourNext" type="button" class="tour-nav-btn primary" title="Next step (→)">Next →</button>
+        </div>
+      </div>
+    </section>
+  </div>
 
   <input id="arrowEdit" class="arrow-edit" type="text" placeholder="Arrow label…" hidden />
 
