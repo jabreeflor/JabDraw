@@ -174,7 +174,7 @@ Agents (and you) can put anything a web page can be onto the canvas, and it stay
 | --- | --- |
 | `canvas_read` | Visual PNG snapshot, spatial layout summary (sandboxes, overlaps, spills, openRegions, ASCII map), all elements, artifact console output, selection, viewport, transcripts, and version. |
 | `canvas_snapshot` | Render a zoomed visual PNG snapshot + spatial layout diagnostics for the whole board, a sandbox, element ids, or a world region (also served at `GET /api/snapshot`). |
-| `canvas_add` / `canvas_update` / `canvas_delete` | Change elements. Omit x/y to auto-place without overlapping; `parent: frameId` positions inside a frame (and grows sandboxes while shifting siblings). Reports overlap/spill warnings with a zoomed snapshot. |
+| `canvas_add` / `canvas_update` / `canvas_delete` | Change elements. Omit x/y to auto-place without overlapping; `parent: frameId` positions inside a frame (and grows sandboxes while shifting siblings). Reports overlap/spill warnings with a zoomed snapshot. A session with a sandbox keeps all its work inside it: anything it places outside is moved in (layout kept) and reported as `relocated`. |
 | `canvas_changes` | Changes since a version, with who made each one (`you` = the human). |
 | `canvas_selection` | What the human has selected right now. "Make *this* bigger" works. |
 | `canvas_focus` | Pan the human's view to elements and flash them. |
