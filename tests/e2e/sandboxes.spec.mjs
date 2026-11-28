@@ -117,7 +117,7 @@ test('a helper waiting on you turns its parent sandbox amber', async ({ page, re
 test('when a helper\'s sandbox grows, its parent grows with it', async ({ request }, info) => {
   const board = newBoard(info);
   const lead = await session(request, board, 'claude', 'Lead');
-  const outer = await ok(request, 'canvas_sandbox', { board, w: 900, h: 300 }, 'claude', lead);
+  const outer = await ok(request, 'canvas_sandbox', { board, w: 1100, h: 300 }, 'claude', lead);
   const sub = await ok(request, 'canvas_tag', { board, agent: 'codex', prompt: 'ECHO_MODEL part' }, 'claude', lead);
   await ok(request, 'canvas_sandbox', { board, w: 380, h: 300 }, 'codex', sub.session);
   await ok(request, 'canvas_add', { board, elements: Array.from({ length: 4 }, () => ({ type: 'note', w: 300, h: 200 })) }, 'codex', sub.session);
@@ -130,6 +130,28 @@ test('when a helper\'s sandbox grows, its parent grows with it', async ({ reques
   const s2 = await ok(request, 'canvas_sandbox', { board, w: 380, h: 300 }, 'pi', sub2.session);
   expect(s2.y).toBe(i.y);
   expect(s2.x).toBeGreaterThan(i.x + i.w);
+});
+
+test('helper sandboxes keep clear space around them, also after one grows into the other', async ({ request }, info) => {
+  const board = newBoard(info);
+  const lead = await session(request, board, 'claude', 'Lead');
+  const outer = await ok(request, 'canvas_sandbox', { board, w: 900, h: 600 }, 'claude', lead);
+  const subA = await ok(request, 'canvas_tag', { board, agent: 'codex', prompt: 'ECHO_MODEL copy' }, 'claude', lead);
+  const subB = await ok(request, 'canvas_tag', { board, agent: 'pi', prompt: 'ECHO_MODEL screens' }, 'claude', lead);
+  const a = await ok(request, 'canvas_sandbox', { board }, 'codex', subA.session);
+  await ok(request, 'canvas_sandbox', { board }, 'pi', subB.session);
+  // Room above the first helper for its title, under the lead's.
+  expect(a.y - outer.y).toBeGreaterThanOrEqual(100);
+  expect(a.x - outer.x).toBeGreaterThanOrEqual(60);
+  // Helper A puts a note right at its bottom edge: it grows and pushes B down, keeping the gap.
+  await ok(request, 'canvas_add', { board, elements: [{ type: 'note', id: 'deep', parent: a.sandbox, x: 60, y: a.h - 60, w: 240, h: 160 }] }, 'codex', subA.session);
+  const frames = await elements(request, board, 'frame');
+  const o = frames.find((f) => f.id === outer.sandbox);
+  const [fa, fb] = frames.filter((f) => f.id !== outer.sandbox).sort((p, q) => p.y - q.y);
+  const note = (await elements(request, board, 'note')).find((n) => n.id === 'deep');
+  expect(fa.y + fa.h - (note.y + note.h)).toBeGreaterThanOrEqual(60); // padding under the content
+  expect(fb.y - (fa.y + fa.h)).toBeGreaterThanOrEqual(100); // gap between the helpers
+  expect(o.y + o.h - (fb.y + fb.h)).toBeGreaterThanOrEqual(60); // the lead still wraps both with room
 });
 
 test('human draws an unassigned sandbox by hand, agents are blocked until assigned, then assigns from inside', async ({ page, request }, info) => {
