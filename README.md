@@ -2,9 +2,33 @@
 
 An infinite canvas you share with your coding agents. You sketch, they build: sticky notes, flows, frames, and working prototypes, videos and live pages you can click, type and play in right on the canvas. Tag Claude Code, Codex, Pi, OpenCode or Antigravity (`agy`) on anything, and talk to them in a thread while they work.
 
-[![jdraw demo: Claude and Codex share a canvas, pull a GitHub issue, build three live designs, ship a pull request and review it](docs/demo/jdraw-demo-poster.jpg)](docs/demo/jdraw-demo.mp4)
+### See it in action
 
-**[▶ Watch the 65-second demo](docs/demo/jdraw-demo.mp4)**: one comment brings in Claude and Codex, Claude turns a GitHub issue into a repo map while Codex builds three live designs, you highlight the one you want, and Claude ships it as a pull request that Codex reviews.
+**1 · One comment brings in two agents.** Claude gets full access to the repo; Codex stays on the canvas.
+
+![One comment tags Claude and Codex into a shared thread](docs/demo/1-one-comment-two-agents.gif)
+
+**2 · They split the work.** Claude pulls a GitHub issue onto the canvas and maps the repo, while Codex builds three live designs side by side.
+
+![Claude maps the repo from a GitHub issue while Codex builds three live designs](docs/demo/2-issue-map-and-designs.gif)
+
+**3 · You pick on the canvas.** Try a design, highlight what matters, select it and send it to the thread.
+
+![Picking design B with the highlighter and + Selection](docs/demo/3-pick-with-a-highlight.gif)
+
+**4 · Claude ships it.** It hands dark mode to a Haiku agent, then branches, tests, builds, pushes and opens a pull request.
+
+![Claude hands off dark mode, then builds and opens a pull request](docs/demo/4-ship-it.gif)
+
+**5 · The real build, live on the canvas.** The built app runs right on the board, and you can use it in place.
+
+![The built app running live on the canvas](docs/demo/5-live-build.gif)
+
+**6 · Review and fix.** Codex reviews the pull request beside the diff, Claude fixes the finding, then walks you through it in a guided tour.
+
+![Codex reviews the pull request and Claude fixes it](docs/demo/6-pr-review-and-fix.gif)
+
+All agent work shown is real; only the mouse and keyboard are scripted, and sped-up parts are marked.
 
 It doesn't depend on any one harness. Agents reach it three ways, all backed by the same tools:
 
