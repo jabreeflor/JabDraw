@@ -2,6 +2,10 @@
 
 An infinite canvas you share with your coding agents. You sketch, they build: sticky notes, flows, frames, and working prototypes, videos and live pages you can click, type and play in right on the canvas. Tag Claude Code, Codex, Pi, OpenCode or Antigravity (`agy`) on anything, and talk to them in a thread while they work.
 
+[![jdraw demo: Claude and Codex share a canvas, pull a GitHub issue, build three live designs, ship a pull request and review it](docs/demo/jdraw-demo-poster.jpg)](docs/demo/jdraw-demo.mp4)
+
+**[▶ Watch the 65-second demo](docs/demo/jdraw-demo.mp4)**: one comment brings in Claude and Codex, Claude turns a GitHub issue into a repo map while Codex builds three live designs, you highlight the one you want, and Claude ships it as a pull request that Codex reviews.
+
 It doesn't depend on any one harness. Agents reach it three ways, all backed by the same tools:
 
 | Way in | Use it for |
