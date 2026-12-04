@@ -65,6 +65,8 @@ npm run app:dev      # run it without bundling
 
 Building needs Rust and the Tauri CLI (`cargo install tauri-cli --version "^2"`). The first build downloads the latest LTS Node from nodejs.org into `src-tauri/binaries/` and checks its SHA-256 (set `JDRAW_NODE_VERSION=v24.11.0` to pin one).
 
+On a Mac with a graphical session, run `python3 scripts/smoke-macos.py` after building. It opens the release bundle, adds a note through its bundled MCP CLI, quits, and checks the note after reopening. Each run uses temporary board data and two unused loopback ports. Pass a path to `jdraw.app` to test another build.
+
 When it opens, the app reuses a jdraw server already on port 4747, such as one an agent started. Otherwise it starts its own, which stops when you quit the app. It uses the same boards in `~/.jdraw`, and it runs the server with your login shell's `PATH` so it can find `claude`, `codex`, `pi` and `opencode`. Links open in your default browser.
 
 ### Bundled CLI on macOS
