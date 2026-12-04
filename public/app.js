@@ -15,6 +15,24 @@ const stage = $('#stage'), world = $('#world'), layer = $('#layer'), lines = $('
 const params = new URLSearchParams(location.search);
 let BOARD = params.get('board') || '';
 const CLIENT_ID = Math.random().toString(36).slice(2);
+const PREFERENCES_KEY = 'jdraw:preferences';
+let preferences = {};
+try {
+  const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) || '{}');
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) preferences = saved;
+} catch { /* Invalid preferences use the defaults. */ }
+function preferredAgent() {
+  return S.launchers.includes(preferences.defaultAgent) ? preferences.defaultAgent : (S.launchers[0] || null);
+}
+function savePreference(key, value) {
+  const next = { ...preferences, [key]: value };
+  try { localStorage.setItem(PREFERENCES_KEY, JSON.stringify(next)); }
+  catch { $('#preferencesStatus').textContent = 'Could not save preferences. Please try again.'; return; }
+  preferences = next;
+  $('#preferencesStatus').textContent = 'Saved in this browser';
+  renderGeneralSettings();
+}
+
 
 const FILL = { yellow: '#ffe58f', orange: '#ffc89a', pink: '#ffb8d2', red: '#ff9b9b', purple: '#d5c4ff', blue: '#b5d3ff', teal: '#a6e6e0', green: '#bdebb0', gray: '#e3e1dc', white: '#ffffff', black: '#1d1c1a' };
 const INK = { yellow: '#c28a00', orange: '#ea7a1f', pink: '#e0457b', red: '#d93b3b', purple: '#7c4ddb', blue: '#2f6beb', teal: '#13a39a', green: '#2e9d4c', gray: '#8a867e', white: '#ffffff', black: '#1d1c1a' };
@@ -513,7 +531,7 @@ function openSandboxDialog(opts = {}) {
   const frame = opts.frameId ? S.elements.get(opts.frameId) : null;
   const rect = frame ? rectOf(frame) : (Number.isFinite(opts.x) && Number.isFinite(opts.y) ? { x: opts.x, y: opts.y, w: opts.w || 900, h: opts.h || 600 } : null);
   const requireAgent = !!opts.requireAgent;
-  const defaultAgent = requireAgent ? (opts.agent || S.launchers[0] || null) : (opts.agent || null);
+  const defaultAgent = requireAgent ? (opts.agent || preferredAgent()) : (opts.agent || null);
   sbDlgState = {
     x: rect?.x, y: rect?.y, w: rect?.w, h: rect?.h,
     frameId: opts.frameId || null,
@@ -2833,7 +2851,7 @@ stage.addEventListener('pointerdown', (e) => {
     const anchor = targetIds.length
       ? { x: w.x, y: w.y, dx: w.x - hit.x, dy: w.y - hit.y }
       : { x: w.x, y: w.y };
-    openTag(targetIds, null, { anchor });
+    openTag(targetIds, null, { anchor, comment: true });
     return;
   }
   if (t === 'note' || t === 'text') {
@@ -3323,6 +3341,10 @@ addEventListener('resize', () => { sendPresence(); positionMentionUi(); position
   if (!BOARD) BOARD = (await fetch('/api/boards').then((r) => r.json())).default;
   document.title = `${BOARD} · jdraw`;
   await loadState();
+  const lastChat = localStorage.getItem(`jdraw:lastChat:${BOARD}`);
+  if (['expanded', 'minimized'].includes(preferences.chatStartup) && S.tasks.has(lastChat) && !S.tasks.get(lastChat).resolved) {
+    openThread(lastChat, false, preferences.chatStartup === 'minimized');
+  }
   const saved = localStorage.getItem(`cam:${BOARD}`);
   if (saved) { S.cam = JSON.parse(saved); applyCam(); }
   else fitTo(boundsOf([...S.elements.values()]), 1, false);
@@ -3778,6 +3800,7 @@ function taskWorldPoint(t) {
   return null;
 }
 
+let tagDefaultImplicit = false;
 let tagAgents = [], tagModels = {}, tagTargets = [], tagAnchor = null, tagOpen = false;
 const tagComposer = $('#tagDialog');
 let composerPinNode = null;
@@ -3802,7 +3825,7 @@ function syncComposerTargetOutline() {
 function effectiveTagAgents() {
   const prompt = $('#tagPrompt')?.value || '';
   const fromText = [...mentions(prompt)].filter((a) => S.launchers.includes(a));
-  const out = [...tagAgents];
+  const out = tagDefaultImplicit && fromText.length ? [] : [...tagAgents];
   for (const a of fromText) if (!out.includes(a)) out.push(a);
   return out;
 }
@@ -3936,6 +3959,8 @@ function fillSessions() {
   syncTagComposerUi();
 }
 function openTag(ids, agent = null, opts = {}) {
+  tagDefaultImplicit = !agent && !opts.comment && !!preferences.defaultAgent;
+  if (tagDefaultImplicit) agent = preferredAgent();
   if (typeof closeAgentsPop === 'function') closeAgentsPop();
   closeCommentPopover();
   tagTargets = ids.filter((id) => S.elements.has(id));
@@ -3957,6 +3982,8 @@ function openTag(ids, agent = null, opts = {}) {
     b.setAttribute('aria-label', name);
     b.innerHTML = `${avatar(name)}<span class="sr-only">${esc(name)}</span>`;
     b.onclick = () => {
+      if (tagDefaultImplicit && !tagAgents.includes(name)) tagAgents = [];
+      tagDefaultImplicit = false;
       if (tagAgents.includes(name)) {
         tagAgents = tagAgents.filter((a) => a !== name);
       } else {
@@ -4108,8 +4135,50 @@ async function openSettings() {
   if (r?.titleModels) S.titleModels = r.titleModels;
   if (r?.launchers) S.launchers = r.launchers;
   renderSettingsDialog();
+  renderGeneralSettings();
+  selectSettingsTab('general');
   $('#settingsDialog').showModal();
 }
+function selectSettingsTab(name) {
+  for (const tab of document.querySelectorAll('[data-settings-tab]')) {
+    const active = tab.dataset.settingsTab === name;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+  }
+}
+function renderGeneralSettings() {
+  const select = $('#defaultAgent');
+  select.innerHTML = S.launchers.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('') || '<option value="">No agents configured</option>';
+  select.value = preferredAgent() || '';
+  select.disabled = !S.launchers.length;
+  for (const button of document.querySelectorAll('[data-chat-startup]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.chatStartup === (preferences.chatStartup === 'minimized' ? 'minimized' : 'expanded')));
+  }
+  $('#startupPreview').hidden = true;
+}
+$('.settings-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-settings-tab]');
+  if (tab) selectSettingsTab(tab.dataset.settingsTab);
+});
+$('.settings-tabs').addEventListener('keydown', (event) => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const name = event.key === 'Home' ? 'general' : event.key === 'End' ? 'agents' : event.target.dataset.settingsTab === 'general' ? 'agents' : 'general';
+  selectSettingsTab(name);
+  $(`[data-settings-tab="${name}"]`).focus();
+});
+$('#defaultAgent').onchange = (event) => savePreference('defaultAgent', event.target.value);
+for (const button of document.querySelectorAll('[data-chat-startup]')) {
+  button.onclick = () => savePreference('chatStartup', button.dataset.chatStartup);
+}
+$('#previewStartup').onclick = () => {
+  const preview = $('#startupPreview');
+  const minimized = preferences.chatStartup === 'minimized';
+  preview.innerHTML = `<strong>Chat with ${esc(preferredAgent() || 'an agent')}</strong>${minimized ? '<span> ↗</span>' : '<p>What would you like to work on?</p><div class="preview-composer">Write a message…</div>'}`;
+  preview.classList.toggle('minimized', minimized);
+  preview.hidden = false;
+};
 $('#settingsBtn').onclick = openSettings;
 $('#settingsList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-access]');
@@ -4660,26 +4729,29 @@ function closeThread() {
   closeChatPopovers();
   setDocHover(null);
   S.thread = null;
+  localStorage.removeItem(`jdraw:lastChat:${BOARD}`);
   chatAttachedIds = [];
   syncChatShell();
   renderTasks();
 }
 
-function openThread(id, focusInput = true) {
+function openThread(id, focusInput = true, minimized = false) {
   if (!S.tasks.has(id)) return;
   if (S.thread !== id) chatAttachedIds = [];
   S.thread = id;
+  localStorage.setItem(`jdraw:lastChat:${BOARD}`, id);
   rosterAddOpen = false;
   const t = S.tasks.get(id);
   const existing = taskAgents(t);
-  threadRouteAgents = existing.length ? [...existing] : (S.launchers[0] ? [S.launchers[0]] : []);
+  threadRouteAgents = existing.length ? [...existing] : (preferredAgent() ? [preferredAgent()] : []);
   threadRouteModels = {};
   for (const a of threadRouteAgents) {
     const pm = t.participants?.[a]?.model;
     threadRouteModels[a] = typeof pm === 'string' ? pm : (existing.length === 1 && typeof t.model === 'string' ? t.model : (S.agentModels?.[a] || ''));
   }
   if (!chatOpenTabs.includes(id)) chatOpenTabs.push(id);
-  if (chatLayout === 'compact') {
+  if (minimized) chatLayout = 'compact';
+  else if (chatLayout === 'compact') {
     chatLayout = chatExpandedLayout;
     localStorage.setItem(CHAT_LAYOUT_KEY, chatLayout);
   }
@@ -4828,9 +4900,9 @@ function renderThread(scroll) {
   // Comment routing bar when this thread is an unassigned canvas comment (supports multi-agent selection)
   const routeBox = $('#threadRoute');
   if (t.status === 'comment') {
-    if (!threadRouteAgents.length && S.launchers[0]) {
-      threadRouteAgents = [S.launchers[0]];
-      threadRouteModels[S.launchers[0]] = S.agentModels?.[S.launchers[0]] || '';
+    if (!threadRouteAgents.length && preferredAgent()) {
+      threadRouteAgents = [preferredAgent()];
+      threadRouteModels[preferredAgent()] = S.agentModels?.[preferredAgent()] || '';
     }
     const routeLabel = threadRouteAgents.length
       ? `Route to ${threadRouteAgents.map((a) => `@${a}`).join(', ')}`
@@ -5727,7 +5799,7 @@ function tagAgentMenuItem(ids, w) {
   const agents = taggableAgents();
   const submenu = [
     { id: 'tag-dialog', label: 'Choose agent & prompt…', icon: CTX_ICON.at, action: () => openTag(ids, undefined, { anchor: w }) },
-    { id: 'leave-comment', label: 'Leave as comment…', icon: CTX_ICON.comment, action: () => openTag(ids, undefined, { anchor: w }) },
+    { id: 'leave-comment', label: 'Leave as comment…', icon: CTX_ICON.comment, action: () => openTag(ids, undefined, { anchor: w, comment: true }) },
     ...(agents.length ? [
       { sep: true },
       ...agents.map((name) => {
@@ -5812,7 +5884,7 @@ function canvasMenuItems(w) {
     { id: 'select-all', label: 'Select all', icon: CTX_ICON.selectAll, kbd: `${MOD_KBD}A`, disabled: !S.elements.size, action: () => { S.selection = new Set(S.elements.keys()); renderSelection(); sendPresence(); } },
     { sep: true },
     tagAgentMenuItem(selIds, w),
-    { id: 'leave-comment-here', label: 'Leave comment here…', icon: CTX_ICON.comment, action: () => openTag([], undefined, { anchor: w }) },
+    { id: 'leave-comment-here', label: 'Leave comment here…', icon: CTX_ICON.comment, action: () => openTag([], undefined, { anchor: w, comment: true }) },
     { id: 'copy-md', label: 'Copy as Markdown', icon: CTX_ICON.md, disabled: !S.elements.size, action: () => copyBoardMarkdown(BOARD) },
     { sep: true },
     { id: 'zoom-fit', label: 'Zoom to fit', icon: CTX_ICON.fit, kbd: `${SHIFT_KBD}1`, action: () => fitTo(boundsOf([...S.elements.values()])) },
