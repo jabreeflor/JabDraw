@@ -1,6 +1,8 @@
-import { readFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
-import { agentAdd, newBoard, open, state } from './helpers.mjs';
+import { agentAdd, newBoard, open, state, TEST_PORT } from './helpers.mjs';
 
 test('exports a board and opens an imported copy from the board picker', async ({ page, request }, info) => {
   const board = newBoard(info);
@@ -40,6 +42,48 @@ test('exports a board and opens an imported copy from the board picker', async (
   expect(restored.elements).toEqual((await state(request, board)).elements);
   expect(restored.tasks).toEqual([]);
   expect(restored.meta).toEqual({});
+});
+
+test('restores an exported image on a fresh server', async ({ request, playwright }, info) => {
+  const board = newBoard(info);
+  const path = 'tests/fixtures/dot.png';
+  const original = await readFile(path);
+  await agentAdd(request, board, [{ id: 'image', type: 'image', path }]);
+  const [image] = (await state(request, board)).elements;
+  expect(image.src).toMatch(/^\/assets\//);
+  const exported = await request.get(`/api/boards/export?board=${board}`);
+  await expect(exported).toBeOK();
+
+  const dataDir = await mkdtemp(info.outputPath('destination-'));
+  const port = TEST_PORT + 2 + info.parallelIndex;
+  const destination = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${port}` });
+  const server = spawn(process.execPath, ['server.mjs'], {
+    env: {
+      ...process.env, JDRAW_HOST: '127.0.0.1', JDRAW_PORT: String(port), JDRAW_ARTIFACT_PORT: '0',
+      JDRAW_DATA: dataDir, JDRAW_CONFIG: 'tests/fixtures/jdraw.config.json',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const closed = once(server, 'close');
+  try {
+    let startup = '';
+    server.stdout.on('data', chunk => { startup += chunk; });
+    await expect.poll(() => startup).toContain(`(data: ${dataDir})`);
+    expect((await destination.get(image.src)).status()).toBe(404);
+
+    const imported = await destination.post('/api/boards/import', { data: await exported.body() });
+    expect(imported.status()).toBe(201);
+    expect(await imported.json()).toEqual({ board });
+    const restored = await state(destination, board);
+    expect(restored.elements).toEqual([expect.objectContaining({ id: 'image', type: 'image', src: image.src })]);
+    const asset = await destination.get(restored.elements[0].src);
+    await expect(asset).toBeOK();
+    expect(await asset.body()).toEqual(original);
+  } finally {
+    server.kill();
+    await closed;
+    await destination.dispose();
+  }
 });
 
 test('reports an invalid import without creating a partial board', async ({ page, request }, info) => {
