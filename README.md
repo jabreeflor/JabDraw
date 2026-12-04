@@ -249,14 +249,15 @@ Moving a frame moves everything inside it. Drag on a frame's empty body to marqu
 
 ## Testing
 
-End-to-end tests drive the real app in Chromium with Playwright:
+Run `npm test` to run the Node unit tests followed by the Chromium end-to-end tests. GitHub Actions runs the same command on pull requests.
 
 ```bash
-npm install && npx playwright install chromium   # once
-npm test                                         # headless, ~10s
-node --test tests/unit/*.test.mjs                 # connector and output parsing
-npm run test:ui                                  # watch them run
-npm run test:report                              # last run's report, with traces of failures
+npm ci && npx playwright install chromium   # install dependencies and browser
+npm test                                    # both suites
+npm run test:unit                           # Node unit tests only
+npm run test:e2e                            # headless Playwright tests only
+npm run test:ui                             # interactive Playwright runner
+npm run test:report                         # last Playwright report and failure traces
 ```
 
 | Suite | Covers |
@@ -266,7 +267,9 @@ npm run test:report                              # last run's report, with trace
 | `artifacts` | multi-file apps (css, ES modules, localStorage), state kept when moved, errors reported to agents and cleared on fix, own origin (can't touch the canvas), folders without path escapes, header rename/open/reload, when artifacts take the mouse, pinch-zoom over them, video playback |
 | `threads` | tagging from the canvas, the working glow and pills, ask-and-answer from the pill, messages reaching a running agent, resuming a finished session, continuing from the tag dialog, parallel sessions and the queue, stopping, `@mentions`, failures, deleting |
 
-The tests run their own jdraw on ports 4790/4791 with throwaway data (`.e2e-data`), so they never touch your boards. Agent sessions use `tests/fixtures/fake-agent.mjs`, a scripted stand-in that jdraw launches exactly like Claude, Codex, Pi or agy (via `tests/fixtures/jdraw.config.json`), so they cost no tokens and run in seconds. They don't check that the real CLIs still accept jdraw's flags; after updating a harness, tag it once on a scratch board.
+Playwright resets the checkout’s `.e2e-data` directory before each run. For concurrent runs, use separate checkouts and distinct port ranges. For example, `JDRAW_TEST_PORT=5790 npm test` starts the app on 5790 and its artifact server on 5791 (defaults 4790 and 4791).
+
+Agent sessions use `tests/fixtures/fake-agent.mjs`, a scripted stand-in that jdraw launches exactly like Claude, Codex, Pi or agy (via `tests/fixtures/jdraw.config.json`), so they cost no tokens and run in seconds. They don't check that the real CLIs still accept jdraw's flags; after updating a harness, tag it once on a scratch board.
 
 ## Layout
 
