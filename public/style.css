@@ -59,9 +59,13 @@ button { font: inherit; color: inherit; }
 
 #stage {
   position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: default;
+  -webkit-user-select: none; user-select: none;
   background-image: radial-gradient(var(--dot) 1px, transparent 1px);
   background-size: 24px 24px;
 }
+/* Editors opt back in; embedded documents retain their own selection rules. */
+#stage [contenteditable="plaintext-only"], #stage [contenteditable="true"],
+#stage input, #stage textarea { -webkit-user-select: text; user-select: text; }
 #stage.panning, #stage.tool-hand { cursor: grab; }
 #stage.panning.down { cursor: grabbing; }
 #stage.tool-note, #stage.tool-text, #stage.tool-rect, #stage.tool-ellipse, #stage.tool-arrow, #stage.tool-pen, #stage.tool-highlight, #stage.tool-frame, #stage.tool-sandbox { cursor: crosshair; }
