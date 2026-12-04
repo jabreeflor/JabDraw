@@ -43,7 +43,7 @@
     <button class="rail-btn" data-section="sessions" aria-pressed="false" aria-controls="sidebar" data-tip="Sessions" aria-label="Sessions">
       <svg viewBox="0 0 24 24"><path d="M4 13.5l2.2-7.3A1.5 1.5 0 017.6 5h8.8a1.5 1.5 0 011.4 1.2l2.2 7.3V18a1.5 1.5 0 01-1.5 1.5h-13A1.5 1.5 0 014 18z"/><path d="M4 13.5h4.5l1.2 2h4.6l1.2-2H20"/></svg><b id="taskCount" class="rail-badge" hidden></b></button>
     <span class="grow"></span>
-    <button id="settingsBtn" class="rail-btn" data-tip="Agent settings" aria-label="Agent settings">
+    <button id="settingsBtn" class="rail-btn" data-tip="Settings" aria-label="Settings">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h.01a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.01a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
     <button id="helpBtn" class="rail-btn" data-tip="Connect an agent" aria-label="Connect an agent">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/></svg></button>
@@ -364,13 +364,40 @@
   <dialog id="settingsDialog" class="settingsdlg" aria-labelledby="settingsTitle">
     <div class="settings-head">
       <div>
-        <h3 id="settingsTitle">Agent settings</h3>
-        <p class="muted">Configure the default model and tool permissions per agent harness. You can override the model on the fly whenever you tag an agent.</p>
+        <div class="settings-eyebrow">WORKSPACE PREFERENCES</div>
+        <h3 id="settingsTitle">Settings</h3>
+        <p class="muted">Make jdraw feel like your workspace.</p>
       </div>
     </div>
-    <div id="settingsList" class="settings-list"></div>
+    <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+      <button id="generalTab" type="button" role="tab" aria-selected="true" aria-controls="generalSettings" data-settings-tab="general">General</button>
+      <button id="agentsTab" type="button" role="tab" aria-selected="false" aria-controls="agentsSettings" tabindex="-1" data-settings-tab="agents">Agents</button>
+    </div>
+    <section id="generalSettings" role="tabpanel" aria-labelledby="generalTab">
+      <div class="settings-field">
+        <label for="defaultAgent">Default agent</label>
+        <p class="muted">Used for new chats unless you choose another agent.</p>
+        <select id="defaultAgent" aria-describedby="defaultAgentHelp"></select>
+        <p id="defaultAgentHelp" class="muted">Your per-agent model and permissions still apply.</p>
+      </div>
+      <div class="settings-field">
+        <h4>When a board opens</h4>
+        <p class="muted">Choose how your last chat starts. Boards without a chat stay clear.</p>
+        <div class="startup-choices" role="group" aria-label="Chat startup state">
+          <button type="button" data-chat-startup="expanded" aria-pressed="true"><span class="startup-mini" aria-hidden="true"></span><b>Expanded</b><small>Ready to chat</small></button>
+          <button type="button" data-chat-startup="minimized" aria-pressed="false"><span class="startup-mini minimized" aria-hidden="true"></span><b>Minimized</b><small>More room for your canvas</small></button>
+        </div>
+        <p class="muted">Applies the next time you open a board.</p>
+      </div>
+      <button id="previewStartup" type="button">Preview startup ↗</button>
+      <div id="startupPreview" class="startup-preview" aria-live="polite" hidden></div>
+    </section>
+    <section id="agentsSettings" role="tabpanel" aria-labelledby="agentsTab" hidden>
+      <p class="muted">Set a model and tool access for each agent.</p>
+      <div id="settingsList" class="settings-list"></div>
+    </section>
     <div class="settings-foot">
-      <span class="grow"></span>
+      <span id="preferencesStatus" class="grow muted" role="status">Saved in this browser</span>
       <form method="dialog"><button class="primary">Done</button></form>
     </div>
   </dialog>

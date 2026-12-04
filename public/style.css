@@ -1937,3 +1937,30 @@ body.chat-open.chat-compact .top-hud {
   font-size: 11px; color: var(--muted); margin-right: 4px;
 }
 .msg.typing .typing-who .av { width: 14px; height: 14px; }
+
+/* General workspace preferences */
+.settingsdlg { max-height: 90vh; overflow-y: auto; }
+.settings-head h3 { font-size: 22px; }
+.settings-eyebrow { font-size: 10px; letter-spacing: 1.7px; color: var(--muted); margin-bottom: 10px; }
+.settings-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
+.settings-tabs button { border: 0; border-radius: 0; background: none; padding: 10px 0; color: var(--muted); border-bottom: 2px solid transparent; }
+.settings-tabs [aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.settings-field { margin-bottom: 24px; }
+.settings-field label, .settings-field h4 { display: block; font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.settings-field p, #agentsSettings > p { font-size: 12px; line-height: 1.5; margin: 6px 0; }
+#defaultAgent { width: 100%; margin: 10px 0; padding: 10px 12px; border-radius: 8px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); }
+.startup-choices { display: flex; gap: 12px; margin: 14px 0 10px; }
+.startup-choices button { width: 50%; text-align: left; padding: 12px; border: 1px solid var(--line); background: transparent; }
+.startup-choices [aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.startup-choices small { display: block; margin-top: 5px; color: var(--muted); }
+.startup-mini { display: block; height: 68px; border: 1px solid var(--line); border-radius: 5px; position: relative; margin-bottom: 12px; background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 8px 8px; }
+.startup-mini::after { content: ''; position: absolute; right: 5px; bottom: 5px; width: 35%; height: 78%; border: 1px solid var(--muted); border-radius: 4px; background: var(--bg); }
+.startup-mini.minimized::after { height: 12px; width: 48%; }
+#previewStartup { width: 100%; }
+.startup-preview { padding: 16px; margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.startup-preview.minimized { border-radius: 24px; }
+.preview-composer { border: 1px solid var(--line); padding: 12px; margin-top: 14px; border-radius: 8px; color: var(--muted); }
+.settings-foot { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; }
+.startup-choices button { border-radius: 8px; }
+#previewStartup { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); }
+#previewStartup:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }

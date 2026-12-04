@@ -119,6 +119,7 @@ test.describe('threads', () => {
       // Open Agent Settings modal from the dashboard rail and restrict claude to canvas-only.
       await page.locator('#settingsBtn').click();
       await expect(page.locator('#settingsDialog')).toBeVisible();
+      await page.getByRole('tab', { name: 'Agents', exact: true }).click();
       const claudeRow = page.locator('#settingsList [data-settings-agent="claude"]');
       await expect(claudeRow.locator('[data-access="full"]')).toHaveAttribute('aria-pressed', 'true');
       await claudeRow.locator('[data-access="canvas"]').click();
@@ -563,6 +564,7 @@ test.describe.serial('model selection', () => {
       // 1. Configure default model for claude (sonnet) and codex (gpt-6-astra) in Agent Settings.
       await page.locator('#settingsBtn').click();
       await expect(page.locator('#settingsDialog')).toBeVisible();
+      await page.getByRole('tab', { name: 'Agents', exact: true }).click();
       const claudeRow = page.locator('#settingsList [data-settings-agent="claude"]');
       const claudeModelSel = claudeRow.locator('select[data-default-model]');
       await claudeModelSel.selectOption('sonnet');
@@ -665,6 +667,7 @@ test.describe.serial('model selection', () => {
     // 1. Agent settings defaults to non-fast models (Opus, GPT-6.2-Sol, Gemini 4 Neon) and shows no emojis.
     await page.locator('#settingsBtn').click();
     await expect(page.locator('#settingsDialog')).toBeVisible();
+      await page.getByRole('tab', { name: 'Agents', exact: true }).click();
     await expect(page.locator('#settingsList [data-settings-agent="claude"] select[data-default-model]')).toHaveValue('opus');
     await expect(page.locator('#settingsList [data-settings-agent="codex"] select[data-default-model]')).toHaveValue('gpt-6.2-sol');
     await expect(page.locator('#settingsList [data-settings-agent="agy"] select[data-default-model]')).toHaveValue('gemini-4-neon-high');
