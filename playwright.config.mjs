@@ -5,6 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
 const PORT = Number(process.env.JDRAW_TEST_PORT || 4790);
 export default defineConfig({
   testDir: 'tests/e2e',
+  outputDir: 'test-results/artifacts',
   timeout: 45_000,
   expect: { timeout: 10_000 },
   fullyParallel: true,

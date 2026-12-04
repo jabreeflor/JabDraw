@@ -108,9 +108,12 @@ test.describe('board organization', () => {
     await open(page, bAlpha, { sidebar: 'boards' });
 
     // 1. Pin bZeta via hover pin button -> appears in Pinned section and survives reload.
+    // Other workers create boards concurrently. Keep this row under the pointer.
+    await page.fill('#sbBoardFilter', bZeta);
     const zRow = page.locator(`#sbBoards li[data-board="${bZeta}"]`);
     await zRow.hover();
     await zRow.locator('[data-pin-board]').click();
+    await page.fill('#sbBoardFilter', '');
     await expect(page.locator('#sbPinnedWrap')).toBeVisible();
     await expect(page.locator(`#sbPinned li[data-board="${bZeta}"]`)).toBeVisible();
 
