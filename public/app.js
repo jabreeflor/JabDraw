@@ -2774,8 +2774,18 @@ function sweepEraserSegment(d, a, b) {
   }
 }
 
+// Native ranges can survive a completed edit or an earlier canvas gesture.
+// Only discard ranges touching the canvas; chat/dialog text remains copyable.
+function clearCanvasTextSelection() {
+  const selection = document.getSelection();
+  if (selection && (stage.contains(selection.anchorNode) || stage.contains(selection.focusNode))) {
+    selection.removeAllRanges();
+  }
+}
+
 stage.addEventListener('pointerdown', (e) => {
   if (S.editing) return;
+  clearCanvasTextSelection();
   const w = toWorld(e.clientX, e.clientY);
   if (e.target.closest('[data-ax]')) return; // artifact header buttons
   const stepBadge = e.target.closest('.step-badge');
@@ -2810,12 +2820,14 @@ stage.addEventListener('pointerdown', (e) => {
   }
 
   if (e.button === 1 || S.space || S.tool === 'hand') {
+    e.preventDefault(); // pan instead of starting a browser text range
     S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: { ...S.cam } };
     stage.classList.add('panning', 'down');
     stage.setPointerCapture(e.pointerId);
     return;
   }
   if (e.button !== 0) return;
+  e.preventDefault(); // canvas move/resize/marquee/draw own this gesture
   stage.setPointerCapture(e.pointerId);
 
   const handle = e.target.closest('.handle');
@@ -3118,6 +3130,7 @@ addEventListener('keydown', (e) => {
   if (e.key === '@' || (e.shiftKey && e.code === 'Digit2')) { e.preventDefault(); openTag([...S.selection]); return; }
   if ((e.key === 'Backspace' || e.key === 'Delete') && S.selection.size) { e.preventDefault(); deleteElements([...S.selection]); return; }
   if (e.key === 'Escape') {
+    clearCanvasTextSelection();
     if (S.tourState?.active) { stopTour(); return; }
     if (closeChatPopovers()) return;
     if (agentsPopOpen) { closeAgentsPop(); return; }
